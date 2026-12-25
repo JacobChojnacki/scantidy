@@ -136,3 +136,30 @@ def test_numbers_as_patients_need_a_column_that_says_so(make_scan):
     assert not scan(make_scan.folder).facts
     write(make_scan.folder / "t.csv", [("patient", "grade"), *((i, i % 2) for i in range(6))])
     assert [f.title for f in scan(make_scan.folder).facts] == ["grade"]
+
+
+def test_a_copy_can_take_the_table_along(folder, tmp_path):
+    long(folder)
+    names = ["patient,name,born,age,note"] + [f"sub-{i:02d},Name{i},19{40 + i % 50}-01-02,{40 + i},x" for i in range(PEOPLE)]
+    (folder / "people.csv").write_text("\n".join(names))
+    library = scan(folder)
+    can = {f.title for f in library.facts if f.shareable}
+    assert "IDH" in can and "age" in can and not can & {"born", "name", "TP53"}
+    (tmp_path / "out").mkdir()
+    for command in ("volumes", "share"):
+        assert main([command, str(folder), str(tmp_path / "out"), "--keep-faces", "--add", "IDH", "--add", "age"]) == 0
+        [made] = [p for p in (tmp_path / "out").iterdir() if (command == "volumes") == ("volumes" in p.name)]
+        with open(made / "patients.csv", encoding="utf-8-sig") as stream:
+            rows = list(csv.DictReader(stream))
+        assert len(rows) == PEOPLE and all(r["patient"].startswith("P-") for r in rows) and [r["IDH"] for r in rows].count("mutant") == 16
+        assert sum(r["age"] == "90 or older" for r in rows) == 10 and not any(int(r["age"]) > 89 for r in rows if r["age"].isdigit())
+        assert {r["patient"] for r in rows} >= {p.name for p in made.rglob("P-*") if p.is_dir()}
+        assert not any("sub-" in p.read_text(encoding="utf-8-sig") for p in made.glob("*.csv"))
+    assert main(["volumes", str(folder), str(tmp_path / "out"), "--add", "born"]) == 2
+
+
+def test_short_names_stay_in_the_export(folder, tmp_path):
+    (tmp_path / "out").mkdir()
+    assert main(["volumes", str(folder), str(tmp_path / "out"), "--keep-faces"]) == 0
+    [made] = (tmp_path / "out").iterdir()
+    assert {p.name for p in made.rglob("*.nii.gz")} == {"001_t1.nii.gz"}

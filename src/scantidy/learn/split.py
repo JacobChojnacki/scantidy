@@ -23,13 +23,11 @@ from scantidy.fields import MOST_GROUPS, UNKNOWN, Fact, find_fact
 from scantidy.learn.card import card, remarks, remarks_on_facts, remarks_on_people, rounds
 from scantidy.learn.cases import PARTS, Case, fold, in_turn, kinds_of, make_cases, tie
 from scantidy.learn.labels import doubtful_labels
-from scantidy.learn.recognise import Look, find_equal, look
+from scantidy.learn.recognise import find_equal, look_at
 from scantidy.model import Library, Photo, Series, plural
 from scantidy.read.links import case_name
-from scantidy.read.pixels import frames_of
 from scantidy.save.files import Result, check_target, finish, never, new_folder, nothing
 from scantidy.save.tables import write_csv
-from scantidy.save.workers import in_workers
 from scantidy.scan import Progress
 
 
@@ -106,21 +104,10 @@ def save_split(
     for case in cases:
         case.about = tuple((fact.about(case.patient) or (UNKNOWN,))[0] for fact in spread)
 
-    jobs: list[tuple[str, list]] = []
-    for case in cases:
-        if isinstance(case.item, Series):
-            frames = frames_of(case.item.images)
-            is_mask = case.item.is_mask
-            jobs.append(("scan", [] if is_mask else [frames[len(frames) * q // 4] for q in (2, 1, 3)]))
-        else:
-            jobs.append(("photo", [case.item.path]))
-    looks: list[Look | None] = []
-    for value in in_workers(look, jobs, stop):
-        looks.append(value)
-        progress(len(looks), 2 * len(jobs))
+    looks = look_at(cases, stop, progress)
     if stop():
         raise ValueError("Stopped. Nothing was saved.")
-    equal, tied, skipped = find_equal(looks, stop, lambda done, total: progress(len(jobs) + done, 2 * len(jobs)))
+    equal, tied, skipped = find_equal(looks, stop, lambda done, total: progress(len(cases) + done, 2 * len(cases)))
     if stop():
         raise ValueError("Stopped. Nothing was saved.")
     altered = len(set(tied) - set(equal))

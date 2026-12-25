@@ -10,6 +10,7 @@ import numpy as np
 import pydicom
 import pytest
 
+from pictures import texture
 from PIL import Image as Pillow
 
 from scantidy.learn.cases import PARTS
@@ -18,16 +19,6 @@ from scantidy.read.nifti import make_nifti
 from scantidy.scan import scan
 
 LISTED = "utf-8-sig"
-
-
-def texture(seed, side=128):
-    """An image with its own structure at several scales, like tissue."""
-    rng = np.random.default_rng(seed)
-    layers = [
-        np.asarray(Pillow.fromarray(rng.random((n, n), np.float32)).resize((side, side), Pillow.Resampling.BICUBIC)) for n in (5, 11, 23)
-    ]
-    image = sum(layers)
-    return ((image - image.min()) / np.ptp(image) * 1500).astype(np.int16)
 
 
 def rows(result, name="split.csv"):

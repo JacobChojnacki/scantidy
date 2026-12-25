@@ -31,7 +31,7 @@ from scantidy.read.labels import structures_of
 from scantidy.read.pixels import frames_of, load_slice
 from scantidy.read.volumes import is_volume, load_volume, scan_geometry
 from scantidy.save.files import Result, check_target, exact_copies, finish, never, new_folder, nothing, safe_name
-from scantidy.save.tables import cell, write_csv
+from scantidy.save.tables import cell, facts_to_share, save_fact_table, write_csv
 from scantidy.save.workers import in_workers
 from scantidy.scan import Progress
 
@@ -98,12 +98,13 @@ def one_volume(series: Series) -> list[Image]:
     return [volume[key] for key in sorted(volume)]
 
 
-def prepare_images(series: list[Series], hide_faces: bool, stop: Callable[[], bool], progress: Progress) -> tuple[dict, dict, list]:
-    """(series -> alignment of the head, series -> reason to hold it back, series without a recognisable head).
+def prepare_images(series: list[Series], hide_faces: bool, stop: Callable[[], bool], progress: Progress) -> tuple[dict, dict, list, list]:
+    """(series -> alignment of the head, series -> reason to hold it back, series without a recognisable head, bare brains).
 
     Keys are series IDs with patient.
     """
     unclear: list[Series] = []
+    bare: list[Series] = []  # look like a brain without skull and face, but nothing in the file says that it is a head
     alignments: dict[tuple[str, str], object] = {}
     reasons: dict[tuple[str, str], str] = {}
     jobs: list[tuple[str, list]] = []
@@ -147,10 +148,12 @@ def prepare_images(series: list[Series], hide_faces: bool, stop: Callable[[], bo
                 alignments[key] = found
             elif is_head(s):
                 reasons[key] = "The face could not be removed reliably."
+            elif found is not None and found.reliable:
+                bare.append(s)
             else:
                 unclear.append(s)
         progress(done, len(jobs))
-    return alignments, reasons, unclear
+    return alignments, reasons, unclear, bare
 
 
 _coder: Coder
@@ -214,10 +217,12 @@ def save_without_details(
     work.mkdir()
 
     jobs: list[tuple] = []
+    wanted = facts_to_share(library, options.facts)
     patients: dict[str, tuple[str, str]] = {}
+    codes: dict[str, str] = {}
     studies: dict[str, list[str]] = defaultdict(list)  # code -> its studies, in order
     numbers: Counter[str] = Counter()  # code -> series so far
-    alignments, reasons, unclear = prepare_images(series, options.hide_faces, stop, progress)
+    alignments, reasons, unclear, brains = prepare_images(series, options.hide_faces, stop, progress)
     without_face = 0
     names: dict[int, str] = {}
     called = library.ids_of_people()
@@ -234,6 +239,7 @@ def save_without_details(
         ids = called.get(s.patient.casefold(), ())
         code = coder.patient(library.person(s) or s.get("StudyInstanceUID") or s.first.uid or s.first.path)
         remember_person(patients, code, s)
+        codes[code] = library.person(s)
         if (study := s.get("StudyInstanceUID")) not in studies[code]:
             studies[code].append(study)
         numbers[code] += 1
@@ -284,9 +290,9 @@ def save_without_details(
             text_in += what == "dicom" and covered > 0
         progress(done, len(jobs))
     result.stopped = stop() and result.saved + len(result.failed) < len(jobs)
-    bare = sum(a.brain_only for a in alignments.values())
+    bare = sum(a.brain_only for a in alignments.values()) + len(brains)
     for count, text in (
-        (bare, f"{plural(bare, 'head scan')} had no skull and no face any more."),
+        (bare, f"{plural(bare, 'head scan')} had no skull and no face any more, so there was nothing to remove."),
         (len(unclear), f"No head was recognised in {plural(len(unclear), 'volume')}, so nothing was removed there. Look at them."),
         (text_in, f"Writing was blacked out in {plural(text_in, 'image')}."),
         (without_face, f"The face was removed from {plural(without_face, 'head scan')}. The brain was not touched."),
@@ -299,6 +305,8 @@ def save_without_details(
     write_csv(work / "files.csv", ["file", "sha256"], sorted(rows))
     result.left_out, different = exact_copies(series, photos)
     result.held_back += [(path, "Differs from another file with the same ID.") for _, path in different]
+    if wanted:
+        save_fact_table(wanted, codes, work / "patients.csv")
     if patients:
         result.link_table = save_link_table(options.project, patients)
     finish(work, result)

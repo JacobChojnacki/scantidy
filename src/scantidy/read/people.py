@@ -24,7 +24,7 @@ def link_people(library: Library, files: dict[str, tuple[int, int]]) -> None:
             continue
         joined = read_links(path, known, facts)
         if any(a.casefold() in known and b.casefold() in known for a, b in joined):
-            library.people_from.append(os.path.relpath(path, library.root))
+            library.people_from.append(short_name(path, library.root))
             for a, b in joined:
                 name = library.people.get(a.casefold()) or library.people.get(b.casefold()) or a
                 for one in (a, b):
@@ -63,3 +63,8 @@ def same_person(pairs: list[tuple[str, str]], facts: dict[str, tuple[str, str]])
 def look(number: str) -> str:
     """TCGA-02-0085 -> tcga-0-0"""
     return re.sub(r"\d+", "0", number)
+
+
+def short_name(path: str, root: str) -> str:
+    """Inside the folder the path in it, otherwise the name of the file."""
+    return os.path.relpath(path, root) if path.startswith(os.path.join(root, "")) else os.path.basename(path)

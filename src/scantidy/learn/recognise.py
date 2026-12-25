@@ -14,7 +14,7 @@ from __future__ import annotations
 import warnings
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
@@ -22,7 +22,9 @@ import numpy as np
 
 from PIL import Image as Pillow
 
-from scantidy.read.pixels import load_slice
+from scantidy.model import Series
+from scantidy.read.pixels import frames_of, load_slice
+from scantidy.save.workers import in_workers
 
 SAME = 0.97  # an altered copy scores 0.979 or more in 99 % of cases (JPEG 50, 60 % size, window, gamma, noise)
 
@@ -122,7 +124,9 @@ def find_equal(
     looks: list[Look | None], stop: Callable[[], bool] = lambda: False, progress: Callable[[int, int], None] = lambda done, total: None
 ) -> tuple[list[tuple[int, int]], list[tuple[int, int]], bool]:
     """(pairs showing the same image, pairs to keep together, whether the point search was left out)."""
-    equal = set(lookalikes([v.whole if v else None for v in looks]))
+    equal: set[tuple[int, int]] = set()
+    for size in {len(v.whole) for v in looks if v}:  # three images of a scan, one of a photo
+        equal |= set(lookalikes([v.whole if v and len(v.whole) == size else None for v in looks]))
     tied: set[tuple[int, int]] = set()
     known = {i: v for i, v in enumerate(looks) if v is not None}
     usable = [i for i, v in known.items() if len(v.points) >= TIED // 2]
@@ -240,3 +244,19 @@ def outline(values: np.ndarray) -> np.ndarray:
     around = cv2.blur((fields**2).sum(axis=0), (3, 3))
     small = cv2.resize(grey, (24, 24), interpolation=cv2.INTER_AREA).astype(np.float32) / 255
     return np.concatenate([(fields / np.sqrt(around + 1e-4)).ravel(), small.ravel()]).astype(np.float32)
+
+
+def look_at(cases: Sequence, stop: Callable[[], bool], progress: Callable[[int, int], None]) -> list[Look | None]:
+    """The middle of every series, and every photo. Segmentations are not looked at: they go where their scan goes."""
+    jobs: list[tuple[str, list]] = []
+    for case in cases:
+        if isinstance(case.item, Series):
+            frames = frames_of(case.item.images)
+            jobs.append(("scan", [] if case.item.is_mask else [frames[len(frames) * q // 4] for q in (2, 1, 3)]))
+        else:
+            jobs.append(("photo", [case.item.path]))
+    looks: list[Look | None] = []
+    for value in in_workers(look, jobs, stop):
+        looks.append(value)
+        progress(len(looks), 2 * len(jobs))
+    return looks

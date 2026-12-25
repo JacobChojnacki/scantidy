@@ -119,6 +119,18 @@ class Fact(Field):
     def spreads(self) -> bool:
         return 1 <= len(self.groups()) <= MOST_GROUPS
 
+    @property
+    def shareable(self) -> bool:
+        """No dates, no IDs of patients, and no words that differ from person to person, such as names."""
+        values = self.groups()
+        if any(re.search(r"\b(19|20)\d\d-?[01]\d-?[0-3]\d\b|\d\d[./]\d\d[./]\d{2,4}", v) for v in values):
+            return False
+        if any(v.casefold() in self.found for v in values) or re.search(
+            r"\b(name|id|mrn|birth|address|phone|mail)\b", self.title, re.IGNORECASE
+        ):
+            return False
+        return self.ranged or len(values) <= max(MOST_GROUPS, 0.5 * len(self.found))
+
     def groups(self) -> list[str]:
         return sorted({v for said in self.found.values() for v in said}, key=lambda v: (self.number(v) or 0 if self.ranged else 0, v))
 

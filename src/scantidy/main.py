@@ -53,6 +53,14 @@ def parser() -> argparse.ArgumentParser:
     volumes = add("volumes", "Save scans as NIfTI, with their segmentations on the same grid", "folder that will contain the volumes")
     volumes.add_argument("--project", default="default", help="give patients other codes than in other projects")
     volumes.add_argument("--keep-faces", action="store_true", help="do not remove faces from head scans")
+    for command in (share, volumes):
+        command.add_argument(
+            "--add",
+            action="append",
+            default=[],
+            metavar="COLUMN",
+            help="write a column of a table in the folder to patients.csv, e.g. --add IDH",
+        )
     split = add(
         "split", "Divide into training, validation and test without leaks, with a dataset card", "folder that will contain the result"
     )
@@ -69,6 +77,8 @@ def parser() -> argparse.ArgumentParser:
         "--patients", default="", metavar="TABLE.CSV", help="who is on which picture: a CSV with the columns file and patient"
     )
     split.add_argument("--keep", default="", metavar="FILES.CSV", help="files.csv of an earlier split: everything in it stays where it was")
+    compare = add("compare", "Find patients and images that are in two folders, for example in training and test", "the other folder")
+    compare.add_argument("--save", default="", metavar="OUT.CSV", help="write the list to this file")
     forget = commands.add_parser("forget", help="Delete what scantidy remembers about a folder")
     forget.add_argument("folder")
     return main
@@ -142,30 +152,11 @@ def command_line(options: argparse.Namespace) -> int:
         return write_table(options, library, series, photos)
 
     if options.command == "split":
-        from scantidy.learn.split import save_split
+        return write_split(options, library, series, photos)
 
-        if min(options.shares) < 0 or not options.shares[0]:
-            raise ValueError("Shares must be positive numbers.")
-        result = save_split(
-            library,
-            series,
-            photos,
-            options.to,
-            tuple(options.shares),
-            options.seed,
-            options.keep,
-            options.photos,
-            options.patients,
-            options.even,
-            options.folds,
-            show_progress,
-        )
-        for part, (groups, count) in result.counts.items():
-            print(f"{part:11}{plural(groups, 'group'):>14}{count:>9,} series or pictures")
-        for note in result.notes:
-            print(f"note: {note}")
-        print(f"Saved in {result.folder}")
-        return 0
+    if options.command == "compare":
+        library.series, library.photos = series, photos
+        return compare_folders(options, library)
 
     if options.command == "copy":
         result = save_sorted(library, series, photos, options.to, show_progress)
@@ -173,7 +164,7 @@ def command_line(options: argparse.Namespace) -> int:
         from scantidy.clean.header import Options
 
         volumes = options.command == "volumes"
-        chosen = Options(volumes or options.research, options.project, not options.keep_faces)
+        chosen = Options(volumes or options.research, options.project, not options.keep_faces, tuple(options.add))
         save = save_volumes if volumes else save_without_details
         result = save(library, series, photos, options.to, chosen, show_progress)
     print(f"{plural(result.saved, 'file')} saved in {result.folder}")
@@ -187,6 +178,52 @@ def command_line(options: argparse.Namespace) -> int:
     if result.link_table:
         print(f"Which code belongs to which patient (keep this private): {result.link_table}")
     return int(bool(result.failed))
+
+
+def write_split(options: argparse.Namespace, library: Library, series: list[Series], photos: list[Photo]) -> int:
+    from scantidy.learn.split import save_split
+
+    if min(options.shares) < 0 or not options.shares[0]:
+        raise ValueError("Shares must be positive numbers.")
+    result = save_split(
+        library,
+        series,
+        photos,
+        options.to,
+        tuple(options.shares),
+        options.seed,
+        options.keep,
+        options.photos,
+        options.patients,
+        options.even,
+        options.folds,
+        show_progress,
+    )
+    for part, (groups, count) in result.counts.items():
+        print(f"{part:11}{plural(groups, 'group'):>14}{count:>9,} series or pictures")
+    for note in result.notes:
+        print(f"note: {note}")
+    print(f"Saved in {result.folder}")
+    return 0
+
+
+def compare_folders(options: argparse.Namespace, library: Library) -> int:
+    from scantidy.learn.compare import compare
+
+    shared = compare(library, options.to, show_progress)
+    print(
+        f"{shared.headline}. The first folder has {plural(shared.people[0], 'patient')}, the second {plural(shared.people[1], 'patient')}."
+    )
+    for one in shared.found[:20]:
+        print(f"{one.first or '?':24}{one.second or '?':24}{', '.join(one.why)}")
+    if len(shared.found) > 20:
+        print(f"and {len(shared.found) - 20:,} more. Write them all to a file with --save.")
+    for note in shared.notes:
+        print(f"note: {note}")
+    if options.save:
+        shared.save(options.save)
+        print(f"Saved {options.save}")
+    return int(bool(shared.found))
 
 
 def list_fields(library: Library) -> int:

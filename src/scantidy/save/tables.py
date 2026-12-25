@@ -10,6 +10,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from scantidy.config import KEYS, STATISTICS
+from scantidy.fields import Fact, find_fact
 from scantidy.geometry import missing_slices
 from scantidy.model import Library, Photo, Series
 from scantidy.read.labels import structures_of
@@ -130,3 +131,32 @@ def save_photo_table(photos: Iterable[Photo], path: str | os.PathLike) -> None:
 
 def held_back_table(result: Result, path: str | os.PathLike) -> None:
     write_csv(path, ["file", "reason"], [*result.held_back, *result.failed])
+
+
+def facts_to_share(library: Library, titles: Iterable[str]) -> list[Fact]:
+    """The columns that go with a copy. Dates and numbers of patients would undo what the codes are for."""
+    found = []
+    for title in titles:
+        fact = find_fact(title, library)
+        if fact is None:
+            raise ValueError(f"No table in the folder has “{title}”.")
+        if not fact.shareable:
+            raise ValueError(
+                f"“{fact.title}” holds dates, IDs or something different for nearly everybody. It would tell who the patients are."
+            )
+        found.append(fact)
+    return found
+
+
+def save_fact_table(facts: list[Fact], codes: dict[str, str], path: str | os.PathLike) -> None:
+    """One row per patient, under the code. `codes`: code -> patient."""
+
+    def said(fact: Fact, person: str) -> str:
+        values = fact.about(person)
+        if re.search(r"\bage\b", fact.title, re.IGNORECASE):  # above 89 a person becomes recognisable by age alone
+            values = tuple("90 or older" if (fact.number(v) or 0) > 89 else v for v in values)
+        return "; ".join(values)
+
+    write_csv(
+        path, ["patient", *(f.title for f in facts)], ([code, *(said(f, person) for f in facts)] for code, person in sorted(codes.items()))
+    )

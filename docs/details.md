@@ -64,6 +64,17 @@ row, they are joined without asking for anything, and the result names the table
 JPEG files are read from names like `sub-01`, or from `--patients who.csv` (columns `file` and `patient`). `--keep files.csv` leaves
 everyone where they were when data is added.
 
+**Tables go along.** Copies and volumes give patients new codes, so a table with the old numbers no longer fits. With *Add from tables*, or
+`--add IDH`, the chosen columns are written to `patients.csv` under the new codes. Nothing is added unless you ask for it. Columns with
+dates, names, IDs or a different word for nearly everybody are not offered, and an age above 89 becomes “90 or older”.
+
+## Comparing two folders
+
+*Compare* finds the patients and images of one folder that are also in another one: by patient ID, by name and birth date, by study, and by
+the image itself, also if it was saved again, resized, turned or cropped. If a table in one of the folders connects two kinds of numbers,
+they are joined first. A different slice of the same person, without an ID, cannot be recognised. Of chest X-rays (400 and 320 files, 20 in
+both), all 20 were found, and four more that carry another file name.
+
 ## Command line
 
 Every command except `forget` can be limited: `--find "mr brain"` by words, and `--with` by how the scan was made.
@@ -73,9 +84,10 @@ scantidy check   FOLDER                 list all problems; exit code 1 if there 
 scantidy fields  FOLDER                 list the DICOM fields and columns of tables, with examples
 scantidy table   FOLDER OUT.csv         one row per series (--patients, --structures, --images, --photos, --statistics)
 scantidy copy    FOLDER TO              sorted copy
-scantidy share   FOLDER TO              copy without patient details (--research, --keep-faces)
-scantidy volumes FOLDER TO              NIfTI volumes with segmentations (--keep-faces)
+scantidy share   FOLDER TO              copy without patient details (--research, --keep-faces, --add COLUMN)
+scantidy volumes FOLDER TO              NIfTI volumes with segmentations (--keep-faces, --add COLUMN)
 scantidy split   FOLDER TO              leak-free split (--shares 70 15 15, --seed, --keep, --patients, --even, --folds, --photos)
+scantidy compare FOLDER OTHER           patients and images in both folders (--save OUT.CSV); exit code 1 if there are any
 scantidy forget  FOLDER                 delete what scantidy remembers about a folder
 ```
 

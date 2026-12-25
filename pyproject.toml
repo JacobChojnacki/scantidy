@@ -57,6 +57,7 @@ include = ["src", "tests", "README.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]
 
 [tool.coverage.run]
 source = ["scantidy"]

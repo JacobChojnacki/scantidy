@@ -384,3 +384,56 @@ def test_any_value_can_be_wanted(opened, make_scan):
     asked.list.item(0).setCheckState(Qt.CheckState.Checked)
     asked.show_them.click()
     assert len(opened.found.scans.rows.rows) == 4 and row.others[-1].text() == "TP53: any value"
+
+
+def test_what_is_known_about_a_patient_is_shown(opened, make_scan, tmp_path):
+    from scantidy.gui.save import VOLUMES
+
+    for i in range(4):
+        make_scan(f"more/{i}", series=f"7.{i}", StudyInstanceUID=f"7.{i}", PatientID=f"BraTS2021_{i:05d}", PatientName="", StudyDate="")
+    for i in range(2):
+        make_scan(f"more/ct{i}", series=f"8.{i}", StudyInstanceUID=f"8.{i}", PatientID=f"TCGA-0{i}-0085", PatientName="", StudyDate="")
+    many = ",".join(f"gene {n}" for n in range(8))
+    rows = "".join(
+        f"BraTS2021_{i:05d},TCGA-0{i}-0085,{'mutant' if i % 2 else 'wildtype'},{','.join(str((i + n) % 3) for n in range(8))}\n"
+        for i in range(4)
+    )
+    (make_scan.folder / "who.csv").write_text(f"a,b,IDH,{many}\n" + rows)
+    opened.open_folder(str(make_scan.folder / "more"))
+    wait(lambda: opened.pages.currentWidget() is opened.found and len(opened.found.library.series) == 6)
+    assert opened.found.scans.isColumnHidden(1) and opened.found.scans.columnWidth(0) > 110
+    (make_scan.folder / "more" / "who.csv").write_text((make_scan.folder / "who.csv").read_text())
+    opened.open_folder(str(make_scan.folder / "more"))
+    wait(lambda: opened.found.library.facts and opened.pages.currentWidget() is opened.found)
+    details = opened.found.details
+    shown = {
+        details.facts.itemAt(r, details.facts.ItemRole.LabelRole).widget().text(): details.facts.itemAt(r, details.facts.ItemRole.FieldRole)
+        .widget()
+        .text()
+        for r in range(details.facts.rowCount())
+    }
+    assert shown["Patient"] == "BraTS2021_00000, also TCGA-00-0085" and shown["IDH"] == "wildtype" and details.everything.isVisible()
+    assert len(details.known_about(details.item)) == 9
+
+    (tmp_path / "out").mkdir()
+    dialog = SaveDialog(opened.found.library, opened.found.scopes(), opened)
+    dialog.show()
+    dialog.kinds.button(VOLUMES).setChecked(True)
+    assert dialog.about.isVisible() and dialog.tables.text() == "nothing"
+    dialog.tables.menu().actions()[0].trigger()
+    assert dialog.tables.text() == "IDH" and dialog.added() == ["IDH"]
+
+
+def test_two_folders_are_compared(opened, make_scan, tmp_path):
+    from scantidy.gui.compare import CompareDialog
+
+    make_scan("0", series="5", StudyInstanceUID="5", folder="other")
+    dialog = CompareDialog(opened.found.library, str(tmp_path / "other"), opened)
+    dialog.show()
+    wait(lambda: dialog.pages.currentIndex() == 1)
+    assert dialog.headline.text() == "1 patient is in both folders" and dialog.table.item(0, 0).text() == "P1"
+    dialog.accept()
+    same = CompareDialog(opened.found.library, opened.found.library.root, opened)
+    same.show()
+    wait(lambda: "the same" in same.saying.text())
+    same.reject()

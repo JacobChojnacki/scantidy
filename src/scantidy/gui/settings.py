@@ -6,10 +6,10 @@ from collections.abc import Callable
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLayout, QLayoutItem, QMenu, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLayout, QLayoutItem, QPushButton, QVBoxLayout, QWidget
 
 from scantidy.fields import Fact, Field
-from scantidy.gui.basics import MenuButton, button, label
+from scantidy.gui.basics import MenuButton, StayingMenu, button, label
 from scantidy.gui.more import MoreFields
 from scantidy.model import Library, Series, plural
 from scantidy.read.tables import main_facts
@@ -162,17 +162,6 @@ class SettingsRow(QWidget):
 
     def pick(self, series: list[Series]) -> list[Series]:
         return self.choice.pick(series, self.library)
-
-
-class StayingMenu(QMenu):
-    """Stays open while values are ticked: often more than one is wanted."""
-
-    def mouseReleaseEvent(self, event) -> None:
-        action = self.activeAction()
-        if action and action.isEnabled() and action.isCheckable():
-            action.trigger()
-        else:
-            super().mouseReleaseEvent(event)
 
 
 class Flow(QLayout):

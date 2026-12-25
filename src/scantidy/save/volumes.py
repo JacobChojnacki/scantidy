@@ -29,7 +29,7 @@ from scantidy.read.nifti import make_nifti
 from scantidy.read.volumes import load_volume
 from scantidy.save.files import Result, check_target, finish, never, new_folder, nothing
 from scantidy.save.private import is_head
-from scantidy.save.tables import write_csv
+from scantidy.save.tables import facts_to_share, save_fact_table, write_csv
 from scantidy.save.workers import in_workers
 from scantidy.scan import Progress
 
@@ -54,7 +54,9 @@ def save_volumes(
     work = result.folder.with_name(result.folder.name + " (incomplete)")
     work.mkdir()
 
+    wanted = facts_to_share(library, options.facts)
     patients: dict[str, tuple[str, str]] = {}
+    codes: dict[str, str] = {}
     numbers: Counter[str] = Counter()
     jobs, facts = [], []
     for s in series:
@@ -62,9 +64,10 @@ def save_volumes(
             continue
         code = coder.patient(library.person(s) or s.get("StudyInstanceUID") or s.first.uid or s.first.path)
         remember_person(patients, code, s)
+        codes[code] = library.person(s)
         numbers[code] += 1
         name = re.sub(r"\W+", "_", safe_description(s.name)).strip("_")
-        name = name if re.search("[A-Za-z]{2}", name) else s.modality
+        name = name if re.search("[A-Za-z]", name) else s.modality
         base = f"{code}/{numbers[code]:03d}_{name}"
         look_for_face = options.hide_faces and is_head(s) is not False
         masks = [m for m in s.masks if m.scan is s or not s.is_volume] if s.modality != "RTDOSE" else []
@@ -96,6 +99,8 @@ def save_volumes(
         result.changed.append(f"The face was removed from {plural(without_face, 'head scan')}. The brain was not touched.")
     if unclear:
         result.changed.append(f"No head was recognised in {plural(unclear, 'volume')}, so nothing was removed there. Look at them.")
+    if wanted:
+        save_fact_table(wanted, codes, work / "patients.csv")
     if patients:
         result.link_table = save_link_table(options.project, patients)
     finish(work, result)

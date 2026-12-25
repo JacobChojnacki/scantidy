@@ -10,7 +10,7 @@ from datetime import date
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QStandardPaths, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 )  # fmt: skip
 
 from scantidy.clean.header import Options
-from scantidy.gui.basics import DropDown, button, label
+from scantidy.gui.basics import DropDown, MenuButton, StayingMenu, button, label
 from scantidy.gui.work import Work
 from scantidy.learn.split import save_split
 from scantidy.model import Library, Photo, Series, human_size, plural
@@ -141,6 +141,24 @@ class SaveDialog(QDialog):
             text.setContentsMargins(26, 0, 0, 4)
             inside.addWidget(text)
 
+        self.tables = MenuButton("nothing")
+        menu = StayingMenu(self.tables)
+        for fact in self.library.facts:
+            if fact.shareable:
+                action = QAction(fact.title.replace("&", "&&"), menu, checkable=True)
+                action.setData(fact.title)
+                action.toggled.connect(self.say_tables)
+                menu.addAction(action)
+        self.tables.setMenu(menu)
+        self.about = QWidget()
+        line = QHBoxLayout(self.about)
+        line.setContentsMargins(0, 2, 0, 0)
+        line.addWidget(label("Add from tables", wrap=False))
+        line.addWidget(self.tables)
+        line.addStretch()
+        self.about.setToolTip("Writes what a table in the folder says about the patients to patients.csv, under their codes")
+        inside.addWidget(self.about)
+
         self.how = QWidget()  # only for the split
         both = QGridLayout(self.how)
         both.setContentsMargins(26, 6, 0, 0)
@@ -195,6 +213,7 @@ class SaveDialog(QDialog):
         if kind in (PRIVATE, VOLUMES):
             self.frames[kind].inside.addWidget(self.extra)  # the same two questions for both
         self.extra.setVisible(kind in (PRIVATE, VOLUMES))
+        self.about.setVisible(bool(series) and bool(self.tables.menu().actions()))
         self.how.setVisible(kind == SPLIT)
         for widget in (self.research, self.research_text):
             widget.setVisible(bool(series) and kind == PRIVATE)
@@ -203,6 +222,13 @@ class SaveDialog(QDialog):
         self.go.setText(KINDS[kind].action)
         self.go.setEnabled(bool(series or (photos and kind != VOLUMES)))
         QTimer.singleShot(0, self.fit)
+
+    def added(self) -> list[str]:
+        return [a.data() for a in self.tables.menu().actions() if a.isChecked()]
+
+    def say_tables(self) -> None:
+        added = self.added()
+        self.tables.setText((added[0] + (f" +{len(added) - 1}" if len(added) > 1 else "")).replace("&", "&&") if added else "nothing")
 
     def fit(self) -> None:
         """As tall as the text needs. Its height is known only after it was laid out."""
@@ -233,7 +259,9 @@ class SaveDialog(QDialog):
                 folds=self.rounds.currentData(),
             )
         elif kind in (PRIVATE, VOLUMES):
-            options = Options(research=kind == VOLUMES or self.research.isChecked(), hide_faces=self.faces.isChecked())
+            options = Options(
+                research=kind == VOLUMES or self.research.isChecked(), hide_faces=self.faces.isChecked(), facts=tuple(self.added())
+            )
             self.work = Work(save_without_details if kind == PRIVATE else save_volumes, *what, options=options)
         else:
             self.work = Work(save_sorted if kind == SORTED else save_table, *what)

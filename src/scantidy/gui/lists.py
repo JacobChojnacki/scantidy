@@ -16,6 +16,8 @@ from scantidy.model import PROBLEM, Photo, Series
 
 COLUMNS = ["Patient", "Date", "Kind", "Series", "Slices", "What to look at"]
 WIDTHS = (98, 96, 108, 132, 116)
+PATIENT, DATE = 0, 1
+WIDEST = 190  # for long patient IDs; still longer ones are shortened in the middle, because they differ at the end
 SLICES, REMARKS = 4, 5
 
 
@@ -90,12 +92,19 @@ class StripDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+class IdDelegate(QStyledItemDelegate):
+    def initStyleOption(self, option, index) -> None:
+        super().initStyleOption(option, index)
+        option.textElideMode = Qt.TextElideMode.ElideMiddle
+
+
 class SeriesTable(QTableView):
     def __init__(self) -> None:
         super().__init__()
         self.rows = SeriesModel()
         self.setModel(self.rows)
         self.setItemDelegateForColumn(SLICES, StripDelegate(self))
+        self.setItemDelegateForColumn(PATIENT, IdDelegate(self))
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setShowGrid(False)
@@ -111,6 +120,12 @@ class SeriesTable(QTableView):
             self.setColumnWidth(column, width)
         header.setSectionResizeMode(REMARKS, QHeaderView.ResizeMode.Stretch)
         self.setAccessibleName("Scans")
+
+    def make_room(self, series: list[Series]) -> None:
+        """Columns for what is in the folder: wide enough for the patient IDs, and dates only if there are any."""
+        longest = max((self.fontMetrics().horizontalAdvance(p) for p in {s.patient for s in series}), default=0)
+        self.setColumnWidth(PATIENT, max(WIDTHS[PATIENT], min(longest + 26, WIDEST)))
+        self.setColumnHidden(DATE, not any(s.date for s in series))
 
     def chosen(self) -> list[Series]:
         return [self.rows.rows[i.row()] for i in self.selectionModel().selectedRows()]

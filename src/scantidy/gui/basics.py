@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QPainter, QPen
-from PySide6.QtWidgets import QComboBox, QLabel, QLayout, QPushButton, QWidget
+from PySide6.QtWidgets import QComboBox, QLabel, QLayout, QMenu, QPushButton, QWidget
 
 
 def label(text: str = "", role: str = "", wrap: bool = True) -> QLabel:
@@ -41,6 +41,17 @@ class MenuButton(QPushButton):
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
         paint_arrow(self, 18)
+
+
+class StayingMenu(QMenu):
+    """Stays open while values are ticked: often more than one is wanted."""
+
+    def mouseReleaseEvent(self, event) -> None:
+        action = self.activeAction()
+        if action and action.isEnabled() and action.isCheckable():
+            action.trigger()
+        else:
+            super().mouseReleaseEvent(event)
 
 
 def button(text: str, role: str = "", action=None) -> QPushButton:

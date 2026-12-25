@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import warnings
 
+from collections.abc import Sequence
+
 import pydicom
 
 from PySide6.QtCore import QSortFilterProxyModel, Qt
@@ -15,13 +17,19 @@ from scantidy.model import human_size, plural
 
 
 class Fields(QDialog):
-    def __init__(self, path: str, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        title: str,
+        rows: list[tuple[str, str, str]],
+        head: Sequence[str] = ("Field", "Number", "Value"),
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("All fields")
         self.resize(780, 620)
         self.model = QStandardItemModel(0, 3)
-        self.model.setHorizontalHeaderLabels(["Field", "Number", "Value"])
-        for row in all_fields(path):
+        self.model.setHorizontalHeaderLabels(list(head))
+        for row in rows:
             items = [QStandardItem(text) for text in row]
             for item in items:
                 item.setEditable(False)
@@ -45,7 +53,7 @@ class Fields(QDialog):
         table.setColumnWidth(0, 290)
         table.setColumnWidth(1, 110)
         layout = QVBoxLayout(self)
-        layout.addWidget(label(path, "quiet"))
+        layout.addWidget(label(title, "quiet"))
         layout.addWidget(search)
         layout.addWidget(table)
 

@@ -2,21 +2,25 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import QBoxLayout, QCheckBox, QFormLayout, QFrame, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 
 from scantidy.geometry import floats
 from scantidy.gui.basics import DropDown, button, empty, label
-from scantidy.gui.fields import Fields
+from scantidy.gui.fields import Fields, all_fields
 from scantidy.gui.picture import Picture
 from scantidy.gui.pixels import Loader, load_photo
 from scantidy.gui.strip import SliceStrip
 from scantidy.gui.views import View, load_region, load_view, names_of, slice_with_most
-from scantidy.model import Photo, Series, human_size, nice_date, plural
+from scantidy.model import Library, Photo, Series, human_size, nice_date, plural
 from scantidy.read.pixels import frames_of
+from scantidy.read.tables import main_facts
 
 # Usual brightness settings for CT: centre and width in Hounsfield units.
+MOST_FACTS = 5  # from tables, below the picture; the rest is one click away
 WINDOWS = {"As stored in the file": None, "Soft tissue": (50, 400), "Lung": (-600, 1500), "Bone": (400, 1800), "Brain": (40, 80)}
 
 
@@ -25,6 +29,7 @@ class Details(QFrame):
 
     def __init__(self) -> None:
         super().__init__()
+        self.library = Library("")
         self.setObjectName("side")
         self.item: Series | Photo | None = None
         self.shown: Series | None = None  # the scan in the picture; for a segmentation, the scan it was drawn on
@@ -87,6 +92,7 @@ class Details(QFrame):
         self.facts.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.values = label()
         self.more = button("Show all fields in this file", "link", self.show_all_fields)
+        self.everything = button("Show everything the tables say about this patient", "link", self.show_all_known)
         below = QWidget()
         text = QVBoxLayout(below)
         text.setContentsMargins(16, 10, 16, 14)
@@ -95,6 +101,7 @@ class Details(QFrame):
         text.addLayout(self.findings)
         text.addLayout(self.structures)
         text.addLayout(self.facts)
+        text.addWidget(self.everything, 0, Qt.AlignmentFlag.AlignLeft)
         text.addWidget(self.more, 0, Qt.AlignmentFlag.AlignLeft)
         text.addStretch()
         scroll = QScrollArea()
@@ -121,6 +128,7 @@ class Details(QFrame):
         self.strip.hide()
         self.tools.hide()
         self.more.hide()
+        self.everything.hide()
         self.fill("", [], [])
 
     def show_series(self, series: Series) -> None:
@@ -135,7 +143,10 @@ class Details(QFrame):
         self.window_choice.setVisible(shown.modality == "CT")
         self.window_choice.setCurrentIndex(0)
         self.tools.setVisible(bool(self.frames))
-        self.fill(series.name, series.findings, facts_of(series))
+        own = facts_of(series, self.library.other_ids(series))
+        known = self.known_about(series)
+        self.fill(series.name, series.findings, [*own[:2], *known[:MOST_FACTS], *own[2:]])  # first the person, then the scan
+        self.everything.setVisible(len(known) > MOST_FACTS)
         self.show_structures(masks)
         self.more.setVisible(not series.is_volume and series.modality != "Slide")
         start = slice_with_most(masks[0], shown, len(self.frames)) if masks else len(self.frames) // 2
@@ -179,6 +190,7 @@ class Details(QFrame):
         self.picture.reset()
         self.fill(photo.path.replace("\\", "/").rsplit("/", 1)[-1], photo.findings, facts_of_photo(photo))
         self.more.hide()
+        self.everything.hide()
         self.strip.hide()
         self.window_choice.hide()
         self.tools.show()
@@ -257,17 +269,30 @@ class Details(QFrame):
         if wanted and key == wanted[0] and self.shown and self.shown.first.path == key[0] and not isinstance(result, Exception):
             self.picture.show_detail(wanted[1], result)
 
+    def known_about(self, series: Series) -> list[tuple[str, str]]:
+        """What the tables in the folder say, starting with what divides the patients into a few groups."""
+        first = main_facts(self.library, most=MOST_FACTS)
+        order = [*first, *(f for f in self.library.facts if f not in first)]
+        return [(f.title, ", ".join(said)) for f in order if (said := f.about(self.library.person(series)))]
+
+    def show_all_known(self) -> None:
+        if isinstance(self.item, Series):
+            rows = {f.title: f.source for f in self.library.facts}
+            known = [(name, rows[name], value) for name, value in self.known_about(self.item)]
+            Fields(self.library.person(self.item), known, ["Column", "Table", "Value"], self).exec()
+
     def show_all_fields(self) -> None:
         if isinstance(self.item, Series):
             inside = self.frames and self.shown is self.item
-            Fields(self.frames[self.index][0] if inside else self.item.first.path, self).exec()
+            path = self.frames[self.index][0] if inside else self.item.first.path
+            Fields(path, all_fields(path), parent=self).exec()
 
     def close_loaders(self) -> None:
         for loader in (self.slices, self.photos, self.regions):
             loader.close()
 
 
-def facts_of(series: Series) -> list[tuple[str, str]]:
+def facts_of(series: Series, others: Sequence[str] = ()) -> list[tuple[str, str]]:
     s = series.get
     spacing = " x ".join(f"{v:.3g}" for v in floats(s("PixelSpacing")))
     if series.modality == "Slide" and spacing:
@@ -275,13 +300,14 @@ def facts_of(series: Series) -> list[tuple[str, str]]:
     elif spacing:
         spacing += " mm"
     scan = series.scan
+    other = f"also {' and '.join(others)}" if others else ""  # the number in another archive
 
     def number(keyword: str, form: str) -> str:
         values = floats(s(keyword))
         return form.format(values[0]) if values else ""
 
     return [
-        ("Patient", ", ".join(filter(None, (series.patient, s("PatientName").replace("^", " ").strip())))),
+        ("Patient", ", ".join(filter(None, (series.patient, other, s("PatientName").replace("^", " ").strip())))),
         ("Born, sex", ", ".join(filter(None, (nice_date(s("PatientBirthDate")), s("PatientSex"))))),
         ("Study", " ".join(filter(None, (series.date, s("StudyDescription"))))),
         ("Drawn on", f"{scan.kind} {scan.name}" if scan else ""),

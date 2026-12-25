@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 from scantidy.drives import removable_drives
 from scantidy.gui import theme
 from scantidy.gui.basics import button, empty, label
+from scantidy.gui.compare import CompareDialog
 from scantidy.gui.details import Details
 from scantidy.gui.lists import PhotoList, SeriesTable
 from scantidy.gui.save import SaveDialog, Scope
@@ -174,6 +175,8 @@ class Found(QWidget):
         self.filter: Filter | None = None
         self.summary = label("", wrap=False)
         self.back = button("Other folder")
+        self.other = button("Compare", action=self.compare)
+        self.other.setToolTip("Find patients and images that are also in another folder, for example in the test set")
         self.save = button("Save a copy", "main", self.open_save)
         self.sidebar = Sidebar()
         self.sidebar.chosen.connect(self.show_filter)
@@ -218,6 +221,7 @@ class Found(QWidget):
         top.addWidget(self.summary)
         top.addStretch()
         top.addWidget(self.back)
+        top.addWidget(self.other)
         top.addWidget(self.save)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 16)
@@ -247,6 +251,9 @@ class Found(QWidget):
         self.search.clear()
         self.search.blockSignals(False)
         self.settings.show_library(library)
+        self.details.library = library
+        self.scans.make_room(library.series)
+        self.other.setEnabled(bool(library.series or library.photos))
         self.sidebar.show_library(library)
         self.sidebar.setVisible(bool(library.series or library.photos or library.unreadable))
         first = self.sidebar.currentItem()
@@ -332,6 +339,10 @@ class Found(QWidget):
         for name, items in parts:
             found.append((f"{name}: {plural(len(items), *what)}", [] if photos else items, items if photos else []))
         return found
+
+    def compare(self) -> None:
+        if folder := QFileDialog.getExistingDirectory(self, "Compare with which folder?"):
+            CompareDialog(self.library, folder, self).exec()
 
     def open_save(self) -> None:
         if self.save.isEnabled():

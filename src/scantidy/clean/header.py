@@ -44,6 +44,7 @@ class Options:
     research: bool = False  # keep sex, age, size, weight, safe words of descriptions, and shifted dates
     project: str = "default"  # another project gives the same patient another code
     hide_faces: bool = True  # in head scans and photos
+    facts: tuple[str, ...] = ()  # columns of tables in the folder that go with the copy, under the codes
 
 
 @dataclass

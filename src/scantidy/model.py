@@ -184,6 +184,9 @@ class Library:
                 called.setdefault(self.person(item), {})[item.patient] = None
         return {number: tuple(dict.fromkeys([person, *called.get(person, ())])) for number, person in self.people.items()}
 
+    def other_ids(self, item: Series | Photo) -> list[str]:
+        return [i for i in self.ids_of_people().get(item.patient.casefold(), ()) if i.casefold() != item.patient.casefold()]
+
     @property
     def items(self) -> list[Series | Photo]:
         return [*self.series, *self.photos]
