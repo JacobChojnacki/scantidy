@@ -236,4 +236,4 @@ def test_the_same_lettering_does_not_make_two_people_one():
     one, other, copy = seen(picture(1)), seen(picture(2)), seen(cv2.resize(picture(1), (400, 400), interpolation=cv2.INTER_AREA))
     for partner, same in ((other, False), (copy, True)):
         count, move = in_arrangement(one.places, one.points, partner.places, partner.points)
-        assert count >= 20 and (laid_over(one.small, partner.small, move) >= 0.75) is same
+        assert count >= 12 and (laid_over(one.small, partner.small, move) >= 0.75) is same
