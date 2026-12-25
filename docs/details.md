@@ -13,6 +13,9 @@ What the [README](../README.md) leaves out.
 
 ## Problems it finds
 
+In the window, each of them comes with a sentence on what harm it does and one on what to do. A triangle marks a problem, a dot something to
+know. The numbers on the left are patients, or scans in a folder without patients in common.
+
 - **Slices**: missing, uneven, repeated, damaged, cut off
 - **Patients**: the same images under two patients, one patient with two IDs, one ID for two patients
 - **Segmentations**: without their scan, outside it, on another grid, empty, or with a label that hardly any other case has
@@ -33,7 +36,7 @@ It is a hint, not a proof: look at the image before you change anything. Noise i
 ## Keep or skip
 
 `K` keeps and `X` skips the patient in the picture, and goes on with the next one. The same can be done with the buttons beside the picture,
-where you can also write why. The same button again takes it back. If several rows are selected, it counts for all of them. In the list of
+where you can also write why. The same button again takes it back, and *Undo* or `Ctrl+Z` goes back step by step. If several rows are selected, it counts for all of them. In the list of
 *Scans*, it is about this one scan, and a segmentation goes with its scan.
 
 - Whoever is skipped is left out of copies, volumes, splits, tables and nnU-Net folders. The files themselves are not touched.

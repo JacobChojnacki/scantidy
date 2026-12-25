@@ -2,7 +2,7 @@
 
 **Tidy up a folder of medical scans.** Drop it in, see what is there and what is wrong, and save a clean copy.
 
-![The window: what to look at on the left, all patients in the middle, the picture on the right](docs/scans.png)
+![The first page: what is wrong, why it matters, and what is in the folder](docs/overview.png)
 
 Your files are never changed, and nothing leaves your computer.
 
@@ -21,17 +21,20 @@ The first start takes a little longer, because uv fetches everything that is nee
 
 ## What you can do
 
-**1. Look through everything in one window.** CT, MR, PET, ultrasound, X-ray, segmentations, radiotherapy contours, microscope slides and
-photos. Turn the mouse wheel to move through the slices. Marked structures are drawn on the scan, with their volume in ml.
+**1. Know at once if a folder is in order.** The first page says what is wrong, what harm it does and how many patients it concerns, the most
+harmful first. Beside it stands what the folder holds, and who has everything.
 
-**2. See what is wrong.** One click shows all scans with missing slices, masks without a scan, the same images twice, or one patient
-number used for two people. *Look at the images too* finds more: sequences with swapped names, heads that are cut off, tumours marked on the
-wrong side.
+**2. Look at each problem.** One click shows the patients with it, what exactly was found and what you can do about it. It finds missing slices,
+the same images under two patients, one patient number used for two people, masks without a scan, and more. *Look at the images too* finds
+sequences with swapped names, heads that are cut off, and tumours marked on the wrong side.
 
-**3. Decide.** Press `X` to skip a patient, or `K` to keep it, and go on with the next one. Whoever is skipped is left out of everything you
-save, and a list says who and why. That is the table a paper needs. Your files stay where they are.
+![A problem explained, the patients who have it, and the scan with its outlines](docs/problem.png)
 
-**4. See all patients at once.** *Pictures* shows one small picture per patient. The odd one catches the eye.
+**3. Decide.** Press `X` to skip a patient, or `K` to keep it, and go on with the next one. `Ctrl+Z` takes it back. Whoever
+is skipped is left out of everything you save, and a list says who and why. That is the table a paper needs. Your files stay where they are.
+
+**4. See all patients at once.** *Pictures* shows one small picture per patient. The odd one catches the eye. CT, MR, PET,
+ultrasound, X-ray, microscope slides and photos all open, and outlines are drawn on the scan with their volume in ml.
 
 ![Small pictures of all patients with their contours; one is skipped](docs/pictures.png)
 

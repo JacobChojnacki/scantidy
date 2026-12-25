@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QProgressBar,
     QRadioButton,
+    QScrollArea,
     QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
@@ -30,7 +31,8 @@ from PySide6.QtWidgets import (
 )  # fmt: skip
 
 from scantidy.clean.header import Options
-from scantidy.gui.basics import DropDown, MenuButton, StayingMenu, button, label
+from scantidy.gui.basics import DropDown, MenuButton, Sign, StayingMenu, button, empty, label
+from scantidy.gui.report import Bar
 from scantidy.gui.work import Work
 from scantidy.learn.shortcuts import Shortcut, find_shortcuts
 from scantidy.learn.split import save_split
@@ -104,6 +106,13 @@ def save_table(library: Library, series: list[Series], photos: list[Photo], pare
     return Result(folder, saved=len(used))
 
 
+def place_to_save() -> str:
+    """Where the last copy went, or the documents of the user. Always shown before anything is written."""
+    home = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
+    before = str(QSettings().value("save_to", home))
+    return before if os.path.isdir(before) else home if os.path.isdir(home) else ""
+
+
 class SaveDialog(QDialog):
     look_at = Signal(str)  # the folder of the copy, to be opened in the window
 
@@ -121,7 +130,7 @@ class SaveDialog(QDialog):
         self.pictures = pictures  # the photo list was in front
         self.offered, self.recipes, self.split = offered, recipes, split or {}
         self.setWindowTitle("Save a copy" if SORTED in offered else "Prepare for training")
-        self.setMinimumWidth(600)
+        self.setMinimumWidth(640)
         self.library, self.scopes = library, scopes
         self.work: Work | None = None
         self.outcome: Result | None = None
@@ -139,6 +148,22 @@ class SaveDialog(QDialog):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setSpacing(8)
+        layout.addWidget(label(self.windowTitle(), "title"))
+        self.scope = DropDown()
+        self.scope.addItems([name for name, _, _ in self.scopes])
+        self.scope.setCurrentIndex(len(self.scopes) - 1)
+        self.scope.setAccessibleName("What to save")
+        self.amount = label("", "quiet", wrap=False)
+        above = QHBoxLayout()
+        above.setSpacing(10)
+        if len(self.scopes) > 1:
+            above.addWidget(self.scope)
+        else:
+            above.addWidget(label(self.scopes[0][0], wrap=False))
+        above.addWidget(self.amount)
+        above.addStretch()
+        layout.addLayout(above)
+        layout.addSpacing(6)
         self.kinds = QButtonGroup(self)
         self.frames: list[Choice] = []
         for number, kind in enumerate(KINDS):
@@ -248,18 +273,16 @@ class SaveDialog(QDialog):
             self.spread.setCurrentIndex(max(0, self.spread.findData(next(iter(self.split.get("even", [])), ""))))
 
         row = QHBoxLayout()
-        self.scope = DropDown()
-        self.scope.addItems([name for name, _, _ in self.scopes])
-        self.scope.setVisible(len(self.scopes) > 1)
-        self.scope.setCurrentIndex(len(self.scopes) - 1)
-        self.scope.setAccessibleName("What to save")
-        self.amount = label("", "quiet", wrap=False)
+        row.setSpacing(8)
+        self.place = place_to_save()
+        self.where = label("", wrap=False)
         self.error = label("", "problem")
         self.error.hide()
         self.go = button("", "main", self.start)
         self.go.setDefault(True)
-        row.addWidget(self.scope)
-        row.addWidget(self.amount)
+        row.addWidget(label("Save in", "quiet", wrap=False))
+        row.addWidget(self.where)
+        row.addWidget(button("Change", "link", self.change_place))
         row.addStretch()
         row.addWidget(button("Cancel", action=self.reject))
         row.addWidget(self.go)
@@ -267,6 +290,7 @@ class SaveDialog(QDialog):
         layout.addSpacing(4)
         layout.addWidget(self.error)
         layout.addLayout(row)
+        self.show_place()
         self.kinds.button(self.offered[0]).setChecked(True)
         self.kinds.idToggled.connect(lambda *_: self.refresh())
         self.scope.currentIndexChanged.connect(lambda *_: self.refresh())
@@ -338,14 +362,24 @@ class SaveDialog(QDialog):
                 text.setMinimumHeight(text.heightForWidth(text.width()))
         self.adjustSize()
 
+    def show_place(self) -> None:
+        home = os.path.expanduser("~")
+        shown = "~" + self.place[len(home) :] if self.place.startswith(home + os.sep) else self.place
+        self.where.setText(self.fontMetrics().elidedText(shown or "a folder you choose", Qt.TextElideMode.ElideMiddle, 250))
+        self.where.setToolTip(self.place)
+
+    def change_place(self) -> bool:
+        if chosen := QFileDialog.getExistingDirectory(self, "Where should it go?", self.place):
+            self.place = chosen
+            QSettings().setValue("save_to", chosen)
+            self.show_place()
+            self.error.hide()
+        return bool(chosen)
+
     def start(self) -> None:
-        settings = QSettings()
-        home = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
-        before = str(settings.value("save_to", home))
-        parent = QFileDialog.getExistingDirectory(self, "Where should the copy go?", before if os.path.isdir(before) else home)
-        if parent:
-            settings.setValue("save_to", parent)
-            self.save_to(parent)
+        """The place is in sight, so nobody is asked for it again."""
+        if os.path.isdir(self.place) or self.change_place():
+            self.save_to(self.place)
 
     def save_to(self, parent: str) -> None:
         kind = self.kinds.checkedId()
@@ -417,21 +451,40 @@ class SaveDialog(QDialog):
         layout.setSpacing(10)
         self.headline = label("", "title")
         self.summary = label()
-        self.reasons = label("", "note")
+        self.parts = QVBoxLayout()  # of a split
+        self.careful = QVBoxLayout()  # what can spoil the work
+        self.careful.setSpacing(8)
+        self.reasons = label()
+        self.reasons.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.reasons.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.details = QScrollArea()
+        self.details.setWidgetResizable(True)
+        self.details.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.details.setWidget(self.reasons)
+        self.details.viewport().setAutoFillBackground(False)
+        self.show_more = button("Show details", "link", self.toggle_details)
         self.advice = label("", "quiet")
         self.show_held = button("List of these files", "link", self.open_held)
         self.show_links = button("Show the code list", "link", lambda: open_path(self.outcome.link_table if self.outcome else None))
         self.look = button("Look through the copy", "main", self.look_through)
         self.close_ = button("Done", action=self.accept)
         left = Qt.AlignmentFlag.AlignLeft
-        for widget in (self.headline, self.summary, self.reasons):
-            layout.addWidget(widget)
+        layout.addWidget(self.headline)
+        layout.addWidget(self.summary)
+        layout.addLayout(self.parts)
+        layout.addLayout(self.careful)
+        layout.addWidget(self.show_more, 0, left)
+        layout.addWidget(self.details, 1)
         layout.addWidget(self.show_held, 0, left)
         layout.addWidget(self.advice)
         layout.addWidget(self.show_links, 0, left)
         layout.addStretch()
         row = QHBoxLayout()
-        row.addWidget(button("Show in folder", action=lambda: open_path(self.outcome.folder if self.outcome else None)))
+        row.addWidget(
+            button(
+                "Show in folder", "" if self.offered == COPIES else "main", lambda: open_path(self.outcome.folder if self.outcome else None)
+            )
+        )
         row.addStretch()
         row.addWidget(self.close_)
         row.addWidget(self.look)
@@ -441,7 +494,8 @@ class SaveDialog(QDialog):
     def show_result(self, result: Result) -> None:
         self.outcome = result
         kind = self.kinds.checkedId()
-        self.headline.setText("Stopped" if result.stopped else "Saved" if result.saved else "Nothing was saved")
+        done = "Split saved" if result.counts else "Ready for nnU-Net" if kind == NNUNET else "Saved"
+        self.headline.setText("Stopped" if result.stopped else done if result.saved else "Nothing was saved")
         text, lines = f"{plural(result.saved, 'file')} in “{result.folder.name}”.", list(result.changed)
         if kind == SORTED and result.saved:
             text += " Each one was compared with the original."
@@ -455,11 +509,14 @@ class SaveDialog(QDialog):
                 lines.append(f"{plural(len(files), one, many)}:")
                 lines += [f"  {reason}" for reason in dict.fromkeys(reason for _, reason in files)][:4]
         if result.counts:
-            parts = [f"{name}: {count:,} from {plural(groups, 'independent group')}" for name, (groups, count) in result.counts.items()]
-            text, lines = "\n".join([f"In “{result.folder.name}”:", *(p.capitalize() for p in parts)]), result.notes
+            text, lines = f"Lists of files in “{result.folder.name}”. The scans themselves stay where they are.", result.notes
+            self.show_parts(result)
         self.summary.setText(text)
-        self.reasons.setText(("\n\n" if result.counts else "\n").join(lines))
-        self.reasons.setVisible(bool(lines))
+        self.show_careful(result.warnings)
+        rest = [line for line in lines if line not in result.warnings]
+        self.reasons.setText(("\n\n" if result.counts else "\n").join(rest))
+        self.show_more.setVisible(bool(rest) and bool(result.counts))
+        self.details.setVisible(bool(rest) and not result.counts)  # of a split, the parts and the warnings come first
         self.show_held.setVisible(bool(result.held_back or result.failed))
         self.advice.setText(
             "Before you share it, look through the images yourself: no program finds every name and every face. "
@@ -469,6 +526,34 @@ class SaveDialog(QDialog):
         self.show_links.setVisible(result.link_table is not None)
         self.look.setVisible(kind in (PRIVATE, VOLUMES) and result.saved > 0)
         self.pages.setCurrentIndex(2)
+
+    def show_parts(self, result: Result) -> None:
+        empty(self.parts)
+        everyone = sum(groups for groups, _ in result.counts.values())
+        unit = "patient" if self.library.patient_count else "group"
+        what = "photo" if self.pictures else "scan"
+        for name, (groups, count) in result.counts.items():
+            title = {"train": "Training"}.get(name, name.capitalize())
+            self.parts.addWidget(Bar(title, groups, everyone, f"{plural(groups, unit)}, {plural(count, what)}"))
+
+    def show_careful(self, warnings: list[str]) -> None:
+        empty(self.careful)
+        if warnings:
+            self.careful.addWidget(label("Read this before you train", "heading"))
+        for text in warnings:
+            line = QWidget()
+            row = QHBoxLayout(line)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(8)
+            row.addWidget(Sign("note"), 0, Qt.AlignmentFlag.AlignTop)
+            row.addWidget(label(text), 1)
+            self.careful.addWidget(line)
+
+    def toggle_details(self) -> None:
+        on = not self.details.isVisible()
+        self.details.setVisible(on)
+        self.show_more.setText("Hide details" if on else "Show details")
+        self.resize(self.width(), max(self.height(), 640) if on else self.minimumSizeHint().height())
 
     def look_through(self) -> None:
         if self.outcome:

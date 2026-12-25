@@ -37,7 +37,13 @@ class Slice:
         if self.colour:
             return "Colour image"
         v, unit = self.values, f" {self.unit}" if self.unit else ""
-        return f"{v.min():.4g} to {v.max():.4g}{unit}, mean {v.mean():.4g}, standard deviation {v.std():.4g}"
+        low, high, mean, spread = (readable(float(n)) for n in (v.min(), v.max(), v.mean(), v.std()))
+        return f"{low} to {high}{unit}, mean {mean}, standard deviation {spread}"
+
+
+def readable(value: float) -> str:
+    """36,940 and not 3.694e+04; 0.0123 and not 0."""
+    return f"{value:,.0f}" if abs(value) >= 1000 else f"{value:.4g}"
 
 
 def load_slice(path: str, frame: int = 0) -> Slice:

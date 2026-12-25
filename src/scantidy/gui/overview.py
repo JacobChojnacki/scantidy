@@ -7,8 +7,8 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QListView, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget
 
 from scantidy.gui import theme
-from scantidy.gui.basics import DropDown, label
-from scantidy.gui.lists import has_problem, remark_of
+from scantidy.gui.basics import DropDown, label, paint_sign
+from scantidy.gui.lists import level_of, remark_of
 from scantidy.gui.pixels import Loader, picture
 from scantidy.gui.views import load_view, names_of, slice_with_most
 from scantidy.model import Library, Series
@@ -131,10 +131,14 @@ def key_of(series: Series) -> Key:
 
 
 class SmallPicture(QStyledItemDelegate):
-    SIZE = QSize(147, 183)
+    LEAST = 146
+
+    def __init__(self, parent) -> None:
+        super().__init__(parent)
+        self.side = self.LEAST
 
     def sizeHint(self, option, index) -> QSize:
-        return self.SIZE
+        return QSize(self.side, self.side + 36)
 
     def paint(self, painter: QPainter, option, index) -> None:
         model, t = index.model(), theme.current()
@@ -165,9 +169,13 @@ class SmallPicture(QStyledItemDelegate):
             line, Qt.AlignmentFlag.AlignVCenter, painter.fontMetrics().elidedText(index.data(), Qt.TextElideMode.ElideMiddle, line.width())
         )
         if remark := remark_of(model.library, [series]):
-            painter.setPen(QColor(t.quiet if made else t.problem if has_problem([series]) else t.note))
-            text = painter.fontMetrics().elidedText(remark, Qt.TextElideMode.ElideRight, line.width())
-            painter.drawText(line.translated(0, 17), Qt.AlignmentFlag.AlignVCenter, text)
+            painter.setPen(QColor(t.quiet))
+            low = line.translated(0, 17)
+            if level := level_of(model.library, [series]):
+                paint_sign(painter, low.x(), low.center().y() + 0.5, level)
+                low.adjust(16, 0, 0, 0)
+            text = painter.fontMetrics().elidedText(remark, Qt.TextElideMode.ElideRight, low.width())
+            painter.drawText(low, Qt.AlignmentFlag.AlignVCenter, text)
         painter.restore()
 
 
@@ -176,7 +184,8 @@ class Grid(QListView):
         super().__init__()
         self.rows = OverviewModel()
         self.setModel(self.rows)
-        self.setItemDelegate(SmallPicture(self))
+        self.cells = SmallPicture(self)
+        self.setItemDelegate(self.cells)
         self.setViewMode(QListView.ViewMode.IconMode)
         self.setResizeMode(QListView.ResizeMode.Adjust)
         self.setMovement(QListView.Movement.Static)
@@ -185,7 +194,15 @@ class Grid(QListView):
         self.setBatchSize(500)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)  # so that the width does not depend on it
         self.setAccessibleName("Pictures")
+
+    def resizeEvent(self, event) -> None:
+        """As many as fit, and as large as possible: no empty strip at the side."""
+        room = self.viewport().width() - 4
+        self.cells.side = max(SmallPicture.LEAST, room // max(1, room // SmallPicture.LEAST))
+        self.setGridSize(QSize(self.cells.side, self.cells.side + 36))
+        super().resizeEvent(event)
 
     def chosen(self) -> list[Series]:
         """Everything of the selected patients, as far as the list shows it."""
@@ -208,7 +225,7 @@ class Overview(QWidget):
         above.setSpacing(10)
         above.addWidget(label("Show", wrap=False))
         above.addWidget(self.kinds)
-        above.addWidget(label("The middle of every scan. For segmentations, the middle of what is marked.", "quiet", wrap=False))
+        above.addWidget(label("in the middle of every scan", "quiet", wrap=False))
         above.addStretch()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)

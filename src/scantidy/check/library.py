@@ -9,7 +9,7 @@ from scantidy.check.between import check_ends, check_patients, check_same_images
 from scantidy.check.masks import check_masks
 from scantidy.check.photos import check_photos
 from scantidy.check.series import check_series
-from scantidy.model import PROBLEM, Finding, Library
+from scantidy.model import PROBLEM, Finding, Library, plural
 
 # For lists, where there is room for a few words only. Others use their first sentence.
 BRIEF = {
@@ -38,13 +38,20 @@ def verdict(library: Library) -> str:
     items = [i for i in everything if not library.decisions or library.decisions.of(library, i) is None]  # not yet decided
     if not everything and not library.unreadable:
         return ""
-    problems = sum(any(f.level == PROBLEM for f in i.findings) for i in items) + len(library.unreadable)
-    remarks = sum(bool(i.findings) and all(f.level != PROBLEM for f in i.findings) for i in items)
+
+    def who(item) -> str | int:  # patients are what counts; whatever has none counts by itself
+        return library.person(item).casefold() or id(item)
+
+    bad = {who(i) for i in items if any(f.level == PROBLEM for f in i.findings)}
+    problems = len(bad) + len(library.unreadable)
+    remarks = len({who(i) for i in items if i.findings} - bad)
     if not problems and not remarks:
         done = "Checked. You have decided about everything." if library.decisions and any(i.findings for i in everything) else ""
         return done or "Checked: slices, patients, masks and copies. No problems found."
-    parts = [text for n, text in ((problems, f"{problems:,} with a problem"), (remarks, f"{remarks:,} with a remark")) if n]
-    return f"Checked: {' and '.join(parts)}. One click on the left shows them."
+    unit = "patient" if library.patient_count else "scan"
+    parts = [f"{plural(problems, unit)} with a problem"] if problems else []
+    parts += [f"{remarks:,} with a remark" if problems else f"{plural(remarks, unit)} with a remark"] if remarks else []
+    return f"Checked: {' and '.join(parts)}."
 
 
 def check_library(library: Library) -> None:

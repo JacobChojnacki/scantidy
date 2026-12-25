@@ -15,6 +15,14 @@ from scantidy.gui.app import Window, recent_folders
 from scantidy.gui.save import NNUNET, PRIVATE, SORTED, SPLIT, TABLE, TRAINING, SaveDialog
 
 
+def to_list(window):
+    """Past the overview, to the list of everything."""
+    for name in ("All patients", "All scans", "All photos"):
+        if window.found.sidebar.row_of(name) >= 0:
+            window.found.sidebar.choose(name)
+            return
+
+
 def wait(until=lambda: False, limit=15000):
     """Run the event loop. (QTest.qWait holds Python's lock, so background threads would starve.)"""
     loop, timer = QEventLoop(), QTimer(interval=10)
@@ -48,12 +56,13 @@ def opened(window, make_scan, make_photo):
     make_photo("trip/b.jpg", model="iPhone 15", taken="2023:01:02 10:00:00", color="green", gps=False)
     window.open_folder(str(make_scan.folder))
     wait(lambda: window.pages.currentWidget() is window.found)
+    to_list(window)
     return window
 
 
 def test_open_shows_everything_and_the_first_image(opened):
     found = opened.found
-    assert [found.sidebar.item(i).text() for i in range(3)] == ["All scans", "All photos", "What to look at"]
+    assert [found.sidebar.item(i).text() for i in range(4)] == ["Overview", "All scans", "All photos", "What to look at"]
     wait(lambda: found.details.picture.image is not None)
     assert "2 slices missing in 1 place." in [f.text for f in found.details.item.findings]
 
@@ -70,7 +79,8 @@ def test_search_type_and_problem_filter(opened):
     found.search.setText("liver us")
     wait(lambda: len(found.shown) == 1)
     found.search.setText("nothing like this")
-    wait(lambda: found.lists.currentWidget() is found.empty)
+    wait(lambda: found.lists.currentWidget() is found.nothing)
+    assert found.clear_all.isVisible() and not found.details.isVisible()
     found.search.setText("")
     wait(lambda: len(found.shown) == 2)
     found.sidebar.choose("Ultrasound")
@@ -100,13 +110,15 @@ def test_split_shows_the_parts(opened, make_scan, tmp_path):
         make_scan(f"more/{i}", series=f"7.{i}", StudyInstanceUID=f"7.{i}", PatientID=f"Q{i}", PatientName=f"Q{i}")
     opened.open_folder(str(make_scan.folder))
     wait(lambda: opened.pages.currentWidget() is opened.found and len(opened.found.library.series) == 6)
+    to_list(opened)
     (tmp_path / "out").mkdir()
     dialog = SaveDialog(opened.found.library, opened.found.scopes(), opened, offered=TRAINING)
     dialog.show()
     dialog.kinds.button(SPLIT).setChecked(True)
     dialog.save_to(str(tmp_path / "out"))
     wait(lambda: dialog.pages.currentIndex() == 2)
-    assert "from 1 independent group" in dialog.summary.text() and dialog.outcome.counts["test"][0] == 1
+    said = [dialog.parts.itemAt(i).widget().toolTip() for i in range(dialog.parts.count())]
+    assert "Test: 1 patient, 1 scan" in said and dialog.outcome.counts["test"][0] == 1
 
     rounds = SaveDialog(opened.found.library, opened.found.scopes(), opened, offered=TRAINING)
     rounds.show()
@@ -115,7 +127,7 @@ def test_split_shows_the_parts(opened, make_scan, tmp_path):
     rounds.rounds.setCurrentIndex(1)
     rounds.save_to(str(tmp_path / "out"))
     wait(lambda: rounds.pages.currentIndex() == 2)
-    assert "Fold 5: " in rounds.summary.text() and "5 rounds" in rounds.reasons.text()
+    assert rounds.parts.itemAt(4).widget().name == "Fold 5" and "5 rounds" in rounds.reasons.text()
 
 
 def test_only_what_the_search_shows_is_saved(opened):
@@ -123,7 +135,7 @@ def test_only_what_the_search_shows_is_saved(opened):
     found.search.setText("liver")
     wait(lambda: len(found.shown) == 1)
     (_, all_series, _), (name, series, photos) = found.scopes()
-    assert name == "What the list shows: 1 series" and len(series) == 1 and not photos and len(all_series) == 2
+    assert name == "What the list shows: 1 scan" and len(series) == 1 and not photos and len(all_series) == 2
 
 
 def test_a_mistake_is_explained_and_can_be_corrected(opened, make_scan):
@@ -144,6 +156,7 @@ def test_empty_folder_says_what_to_do(window, tmp_path):
     (tmp_path / "empty").mkdir()
     window.open_folder(str(tmp_path / "empty"))
     wait(lambda: window.pages.currentWidget() is window.found)
+    to_list(window)
     assert "no scans or photos" in window.found.empty.text() and not window.found.save.isEnabled()
 
 
@@ -173,6 +186,7 @@ def test_segmentation_is_drawn_on_its_scan_and_can_be_switched_off(window, tmp_p
     (folder / "case_01_seg.nii").write_bytes(make_nifti(label, np.eye(4)))
     window.open_folder(str(tmp_path / "in"))
     wait(lambda: window.pages.currentWidget() is window.found)
+    to_list(window)
     details, picture = window.found.details, window.found.details.picture
     for row in range(2):  # the scan, and the segmentation itself: both show the scan with the outline
         window.found.scans.selectRow(row)
@@ -230,6 +244,7 @@ def test_a_slide_becomes_sharp_when_looked_at_closely(window, tmp_path):
     tifffile.imwrite(tmp_path / "in/slide.tif", tissue, tile=(256, 256), photometric="rgb")
     window.open_folder(str(tmp_path / "in"))
     wait(lambda: window.pages.currentWidget() is window.found)
+    to_list(window)
     picture = window.found.details.picture
     wait(lambda: picture.is_slide)
     picture.zoom_at(20, picture.rect().center().toPointF())
@@ -248,6 +263,7 @@ def test_the_copy_can_be_looked_through(opened, tmp_path):
     wait(lambda: dialog.pages.currentIndex() == 2)
     dialog.look_through()
     wait(lambda: opened.pages.currentWidget() is opened.found and "without patient details" in opened.found.library.root)
+    to_list(opened)
     assert all(s.patient.startswith("P-") for s in opened.found.library.series)
 
 
@@ -262,6 +278,7 @@ def test_patients_are_found_by_scanner_settings(opened, make_scan):
         make_scan(f"more/{i}", series=f"7.{i}", StudyInstanceUID=f"7.{i}", PatientID=f"Q{i // 2}", KVP=voltage, ConvolutionKernel=kernel)
     opened.open_folder(str(make_scan.folder))
     wait(lambda: opened.pages.currentWidget() is opened.found and len(opened.found.library.series) == 5)
+    to_list(opened)
     row, found = opened.found.settings, opened.found
     settings = {s.word: s for s in row.names}
 
@@ -271,7 +288,7 @@ def test_patients_are_found_by_scanner_settings(opened, make_scan):
         next(a for a in button.menu().actions() if a.text().startswith(value)).trigger()
 
     tick("kernel", "B30f")
-    assert len(found.shown) == 2 and row.counted.text() == "2 patients, 2 series"
+    assert len(found.shown) == 2 and row.counted.text() == "2 patients, 2 scans"
     tick("voltage", "100")
     assert [s.patient for s in found.shown] == ["Q1"] and "100 kV" in row.buttons[settings["voltage"]].text()
     tick("voltage", "120")
@@ -293,6 +310,7 @@ def test_any_field_can_be_chosen_changed_and_removed(opened, make_scan):
         make_scan(f"more/{i}", series=f"7.{i}", StudyInstanceUID=f"7.{i}", PatientID=f"Q{i}", EchoTime=echo, FlipAngle="9")
     opened.open_folder(str(make_scan.folder))
     wait(lambda: opened.pages.currentWidget() is opened.found and len(opened.found.library.series) == 5)
+    to_list(opened)
     row, found = opened.found.settings, opened.found
 
     def dialog():
@@ -308,7 +326,7 @@ def test_any_field_can_be_chosen_changed_and_removed(opened, make_scan):
     wait(lambda: asked.pages.currentIndex() == 2)
     assert not asked.show_them.isEnabled()
     asked.low.setText("80")
-    assert asked.left.text() == "2 patients, 2 series" and asked.list.item(1).isHidden()
+    assert asked.left.text() == "2 patients, 2 scans" and asked.list.item(1).isHidden()
     asked.high.setText("x")
     assert "not a number" in asked.left.text() and not asked.show_them.isEnabled()
     asked.high.setText("100")
@@ -336,6 +354,7 @@ def test_columns_of_a_table_get_buttons_and_can_be_spread(opened, make_scan):
     (make_scan.folder / "who.csv").write_text("patient,IDH,age\n" + rows)
     opened.open_folder(str(make_scan.folder))
     wait(lambda: opened.pages.currentWidget() is opened.found and len(opened.found.library.series) == 8)
+    to_list(opened)
     row = opened.found.settings
     assert not row.others
     row.offer()
@@ -363,6 +382,7 @@ def test_a_folder_that_says_nothing_explains_why(window, tmp_path):
     (tmp_path / "n" / "sub-1_t1.nii").write_bytes(make_nifti(np.ones((12, 12, 6), np.int16), np.eye(4)))
     window.open_folder(str(tmp_path / "n"))
     wait(lambda: window.pages.currentWidget() is window.found)
+    to_list(window)
     window.found.settings.open_more()
     asked = window.found.settings.findChildren(MoreFields)[-1]
     wait(lambda: asked.pages.currentIndex() == 1)
@@ -377,6 +397,7 @@ def test_any_value_can_be_wanted(opened, make_scan):
     (make_scan.folder / "who.csv").write_text("patient,name,value\n" + "".join(f"Q{i},TP53,R{i}C\nQ{i},IDH,{i % 2}\n" for i in range(4)))
     opened.open_folder(str(make_scan.folder))
     wait(lambda: opened.pages.currentWidget() is opened.found and len(opened.found.library.series) == 8)
+    to_list(opened)
     row = opened.found.settings
     fact = next(f for f in opened.found.library.facts if f.title == "TP53")
     row.open_more(start=fact.fresh())
@@ -402,10 +423,12 @@ def test_what_is_known_about_a_patient_is_shown(opened, make_scan, tmp_path):
     (make_scan.folder / "who.csv").write_text(f"a,b,IDH,{many}\n" + rows)
     opened.open_folder(str(make_scan.folder / "more"))
     wait(lambda: opened.pages.currentWidget() is opened.found and len(opened.found.library.series) == 6)
+    to_list(opened)
     assert opened.found.scans.isColumnHidden(1) and opened.found.scans.columnWidth(0) > 110
     (make_scan.folder / "more" / "who.csv").write_text((make_scan.folder / "who.csv").read_text())
     opened.open_folder(str(make_scan.folder / "more"))
     wait(lambda: opened.found.library.facts and opened.pages.currentWidget() is opened.found)
+    to_list(opened)
     details = opened.found.details
     shown = {
         details.facts.itemAt(r, details.facts.ItemRole.LabelRole).widget().text(): details.facts.itemAt(r, details.facts.ItemRole.FieldRole)
@@ -453,6 +476,7 @@ def people(window, make_scan):
     (make_scan.folder / "who.csv").write_text("patient,IDH\n" + "".join(f"Q{i},{'yes' if i % 2 else 'no'}\n" for i in range(6)))
     window.open_folder(str(make_scan.folder))
     wait(lambda: window.pages.currentWidget() is window.found)
+    to_list(window)
     return window.found
 
 
@@ -470,13 +494,13 @@ def test_patients_are_rows_and_gaps_are_seen(people):
 
 
 def test_the_first_row_is_not_a_selection(people):
-    assert [name for name, _, _ in people.scopes()] == ["Everything: 11 series"]
+    assert [name for name, _, _ in people.scopes()] == ["Everything: 11 scans"]
     for row in (0, 1):
         people.people.selectionModel().select(
             people.people.rows.index(row, 0),
             people.people.selectionModel().SelectionFlag.Select | people.people.selectionModel().SelectionFlag.Rows,
         )
-    assert people.scopes()[-1][0] == "Selected: 4 series"
+    assert people.scopes()[-1][0] == "Selected: 4 scans"
 
 
 def test_only_patients_with_everything_and_the_same_again_from_a_recipe(people, tmp_path):
@@ -491,7 +515,7 @@ def test_only_patients_with_everything_and_the_same_again_from_a_recipe(people, 
     save_recipe(row.as_recipe(), tmp_path / "r.json")
     name, series, _ = people.scopes()[-1]
     recipes = people.recipes(people.scopes())
-    assert name == "What the list shows: 10 series" and recipes[1]["has all of"] == ["MR head"] and recipes[0]["has all of"] == []
+    assert name == "What the list shows: 10 scans" and recipes[1]["has all of"] == ["MR head"] and recipes[0]["has all of"] == []
 
     row.clear.click()
     assert len(people.shown) == 11 and row.needs.text() == "Must have"
@@ -554,6 +578,7 @@ def test_the_images_can_be_checked_too(window, tmp_path):
             path.write_bytes(make_nifti(make(i, sequence), np.eye(4)))
     window.open_folder(str(tmp_path / "glioma"))
     wait(lambda: window.pages.currentWidget() is window.found)
+    to_list(window)
     found = window.found
     assert found.verdict.text().endswith("No problems found.") and found.closer.isVisible()
     assert found.people.isColumnHidden(len(found.people.rows.heads) - 1)
@@ -575,15 +600,15 @@ def test_keep_and_skip_with_the_keyboard(people, window):
     assert people.people.currentIndex().row() == 2 and people.verdict.text()
     table = people.people.rows
     assert [table.text(p, 4) for p in table.rows[:3]][:2] == ["Skipped", "Kept"]
-    assert people.settings.counted.text() == "6 patients, 11 series, 1 patient skipped"
+    assert people.settings.counted.text() == "6 patients, 11 scans, 1 patient skipped"
     name, series, _ = people.scopes()[0]
-    assert name == "Everything: 9 series (1 patient skipped)" and not any(s.patient == "Q0" for s in series)
+    assert name == "Everything: 9 scans (1 patient skipped)" and not any(s.patient == "Q0" for s in series)
     assert "Skipped" in [people.sidebar.item(i).text() for i in range(people.sidebar.count())]
 
 
 def test_a_reason_can_be_written_and_the_decision_taken_back(people):
     decide = people.details.decide
-    assert decide.about.text() == "this patient" and not decide.why.isVisible()
+    assert decide.about.text() == "Use this patient?" and not decide.why.isVisible()
     decide.skip.click()
     assert decide.why.isVisible() and people.people.currentIndex().row() == 0
     decide.why.setText("moved a lot")
@@ -595,9 +620,9 @@ def test_a_reason_can_be_written_and_the_decision_taken_back(people):
 
 def test_in_the_list_of_scans_one_scan_is_skipped(people):
     people.tabs["Scans"].click()
-    assert people.details.decide.about.text() == "this scan"
+    assert people.details.decide.about.text() == "Use this scan?"
     people.details.decide.skip.click()
-    assert people.scopes()[0][0] == "Everything: 10 series (1 scan skipped)"
+    assert people.scopes()[0][0] == "Everything: 10 scans (1 scan skipped)"
 
 
 def test_the_list_of_problems_gets_shorter(opened):
@@ -605,7 +630,7 @@ def test_the_list_of_problems_gets_shorter(opened):
     found.sidebar.choose("Slices missing")
     found.decide_and_go_on(False)
     names = [found.sidebar.item(i).text() for i in range(found.sidebar.count())]
-    assert "Slices missing" not in names and "Kept" in names and found.filter.text == "All scans"
+    assert "Slices missing" not in names and "Kept" in names and found.filter.text == "Overview"
 
 
 def test_small_pictures(people):
@@ -636,6 +661,7 @@ def test_a_warning_before_the_split(window, make_scan):
     (make_scan.folder / "who.csv").write_text("patient,IDH\n" + "".join(f"Q{i:02d},{'yes' if i % 2 else 'no'}\n" for i in range(30)))
     window.open_folder(str(make_scan.folder))
     wait(lambda: window.pages.currentWidget() is window.found)
+    to_list(window)
     dialog = SaveDialog(window.found.library, window.found.scopes(), window, offered=TRAINING)
     dialog.show()
     wait(lambda: dialog.warned.isVisible())
@@ -653,3 +679,70 @@ def test_forgetting_folders_asks_before_it_deletes_decisions(people, window, mon
     monkeypatch.setattr(window.start, "sure", lambda count: count == 1)
     window.start.forget()
     assert not all_files()
+
+
+# ---- the overview, and the way back
+
+
+def test_the_overview_says_what_to_do_first(window, make_scan):
+    from scantidy.gui.report import Row
+
+    for i in range(4):
+        for z in (0, 1, 2, 3, 6, 7, 8) if i == 2 else (0, 1, 2, 3):
+            make_scan(f"{i}/{z}", z=z, series=f"1.{i}", StudyInstanceUID=f"7.{i}", PatientID=f"Q{i}", PatientName=f"Q{i}")
+    window.open_folder(str(make_scan.folder))
+    wait(lambda: window.pages.currentWidget() is window.found)
+    found = window.found
+    assert found.on_report and found.report.title.text() == "1 thing to sort out first"
+    row = next(r for r in found.report.findChildren(Row) if r.accessibleName().startswith("Slices missing"))
+    assert row.accessibleName() == "Slices missing, 1 scan" and "squeezed" in row.accessibleDescription()
+    found.decide_and_go_on(True)  # nothing is selected here, so the key does nothing
+    assert not found.library.decisions
+    row.pressed.emit()
+    assert found.banner.isVisible() and "squeezed" in found.banner.why.text() and "Copy the missing files" in found.banner.do.text()
+    assert [s.patient for s in found.shown] == ["Q2"]
+
+
+def test_undo_goes_back_step_by_step(people):
+    people.decide_and_go_on(True)
+    people.decide_and_go_on(False)
+    assert people.below.said.text() == "Q1 kept" and people.below.undo.isVisible()
+    people.undo()
+    assert len(people.library.decisions.made) == 1
+    people.below.undo.click()
+    assert not people.library.decisions and not people.below.undo.isVisible()
+    people.undo()  # nothing left: nothing happens
+
+
+def test_numbers_on_the_left_are_the_rows_in_the_table(people):
+    for name in ("All patients", "CT head", "MR head"):
+        people.sidebar.choose(name)
+        assert people.filter.count == len(people.people.rows.rows), name
+
+
+def test_every_finding_is_explained():
+    import re
+
+    from pathlib import Path
+
+    import scantidy
+
+    from scantidy.check.advice import ADVICE
+    from scantidy.check.library import BRIEF
+
+    source = "".join(
+        p.read_text(encoding="utf-8") for d in ("check", "learn") for p in Path(scantidy.__file__).parent.joinpath(d).glob("*.py")
+    )
+    used = set(re.findall(r'(?:Finding|add)\(\s*"([a-z-]+)",', source))
+    assert used and used <= set(ADVICE) and set(BRIEF) == set(ADVICE)
+
+
+def test_the_place_is_shown_before_anything_is_saved(people, tmp_path):
+    (tmp_path / "out").mkdir()
+    QSettings().setValue("save_to", str(tmp_path / "out"))
+    dialog = SaveDialog(people.library, people.scopes(), people)
+    dialog.show()
+    assert dialog.where.toolTip() == str(tmp_path / "out")
+    dialog.go.click()
+    wait(lambda: dialog.pages.currentIndex() == 2)
+    assert dialog.outcome.folder.parent == tmp_path / "out"

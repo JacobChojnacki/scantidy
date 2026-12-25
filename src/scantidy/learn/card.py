@@ -53,15 +53,17 @@ def in_groups(cases: list[Case]) -> list[list[Case]]:
     return list(groups.values())
 
 
-def remarks(cases: list[Case], pairs: list[tuple[int, int]], altered: int, doubtful: int, skipped: bool) -> list[str]:
+def remark_on_altered(altered: int) -> list[str]:
+    text = "is a turned, mirrored or cropped version" if altered == 1 else "are turned, mirrored or cropped versions"
+    return [f"{plural(altered, 'pair')} {text} of the same image, or neighbouring slices. They were kept together."] if altered else []
+
+
+def remarks(cases: list[Case], pairs: list[tuple[int, int]], doubtful: int, skipped: bool) -> list[str]:
     """Traps in the data, one sentence each."""
     found = []
     if count := sum(cases[a].label != cases[b].label for a, b in pairs):
         text = "pair of equal images has two different labels" if count == 1 else "pairs of equal images have two different labels"
         found.append(f"{count:,} {text}: probably one of them is wrong. See “equal images.csv”.")
-    if altered:
-        text = "is a turned, mirrored or cropped version" if altered == 1 else "are turned, mirrored or cropped versions"
-        found.append(f"{plural(altered, 'pair')} {text} of the same image, or neighbouring slices.")
     if doubtful:
         found.append(
             f"{plural(doubtful, 'label looks', 'labels look')} doubtful compared with similar images. Check “labels to check.csv”, worst first."

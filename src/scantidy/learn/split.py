@@ -22,7 +22,7 @@ from typing import Any
 
 from scantidy.decisions import write_skipped
 from scantidy.fields import MOST_GROUPS, UNKNOWN, Fact, find_fact
-from scantidy.learn.card import card, remarks, remarks_on_facts, remarks_on_people, rounds
+from scantidy.learn.card import card, remark_on_altered, remarks, remarks_on_facts, remarks_on_people, rounds
 from scantidy.learn.cases import PARTS, Case, fold, in_turn, kinds_of, make_cases, tie
 from scantidy.learn.labels import doubtful_labels
 from scantidy.learn.recognise import Look, find_equal, look_at
@@ -119,12 +119,13 @@ def save_split(
         *([rounds(folds), *about_nnunet] if folds else []),
         *(remarks_on_people(library, cases)),
         *(remarks_on_facts([f.title for f in spread], cases)),
-        *remarks(cases, equal, altered, len(doubtful), skipped),
-        *(s.text() for s in told if first[s.fact] is s),
+        *remark_on_altered(altered),
     ]
+    warnings = [*(s.text() for s in told if first[s.fact] is s), *remarks(cases, equal, len(doubtful), skipped)]
+    notes += warnings
     progress(1, 1)
 
-    result = Result(new_folder(parent, f"scantidy split {date.today()}"), saved=4 + bool(nnunet), notes=notes)
+    result = Result(new_folder(parent, f"scantidy split {date.today()}"), saved=4 + bool(nnunet), notes=notes, warnings=warnings)
     result.counts = {p: (len({c.group for c in cases if c.part == p}), sum(c.part == p for c in cases)) for p in sizes}
     work = result.folder.with_name(result.folder.name + " (incomplete)")
     work.mkdir()

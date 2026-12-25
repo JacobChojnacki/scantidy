@@ -236,5 +236,5 @@ def test_verdict(study, make_scan):
     assert verdict(study(3)).endswith("No problems found.")
     for z in (0, 1, 2, 3, 6, 7, 8):
         make_scan(f"{z}", z=z)
-    assert "1 with a problem" in verdict(scan(make_scan.folder))
+    assert "1 patient with a problem" in verdict(scan(make_scan.folder))
     assert Path(study.folder).exists()

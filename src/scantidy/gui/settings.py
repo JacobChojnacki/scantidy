@@ -260,8 +260,7 @@ class SettingsRow(QWidget):
         """How much is left, as soon as something is chosen or searched for."""
         skipped = say_skipped(self.library, rows)
         self.counted.setText(
-            f"{plural(how_many(rows, self.library), 'patient')}, {plural(len(rows), 'series', 'series')}"
-            + (f", {skipped}" if skipped else "")
+            f"{plural(how_many(rows, self.library), 'patient')}, {plural(len(rows), 'scan')}" + (f", {skipped}" if skipped else "")
         )
         self.below.setVisible(searched or bool(self.choice))
 

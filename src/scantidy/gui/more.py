@@ -301,7 +301,7 @@ class MoreFields(QDialog):
         self.left.setText(
             ("Tick values, or give a range." if wanted.ranged else "Tick one or more values.")
             if empty
-            else f"{plural(how_many(found, self.library), 'patient')}, {plural(len(found), 'series', 'series')}"
+            else f"{plural(how_many(found, self.library), 'patient')}, {plural(len(found), 'scan')}"
         )
         self.show_them.setEnabled(bool(found))
 

@@ -32,6 +32,7 @@ class Result:
     changed: list[str] = field(default_factory=list)  # what was done to the images, one sentence each
     left_out: list[str] = field(default_factory=list)  # exact copies of a file that was saved
     notes: list[str] = field(default_factory=list)  # what to know before using the result
+    warnings: list[str] = field(default_factory=list)  # those of the notes that can spoil the work
     counts: dict[str, tuple[int, int]] = field(default_factory=dict)  # part -> groups, series
     stopped: bool = False
     link_table: Path | None = None

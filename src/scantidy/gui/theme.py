@@ -26,7 +26,7 @@ class Theme:
     film: str = "#05090c"
 
 
-LIGHT = Theme("#e6eef2", "#ffffff", "#14222c", "#566773", "#c6d3da", "#0a6484", "#ffffff", "#d3e7ef", "#c22f1c", "#8a5800", "#4d7f96")
+LIGHT = Theme("#e9f0f4", "#ffffff", "#12202a", "#51626e", "#cbd7de", "#0a6484", "#ffffff", "#d6e9f1", "#b3261e", "#855400", "#4d7f96")
 DARK = Theme("#10171c", "#19232a", "#e6edf1", "#9aabb6", "#2d3b44", "#5cb8d8", "#06222d", "#21414f", "#ff806c", "#e2ad52", "#6aa5bd")
 
 
@@ -56,6 +56,10 @@ STYLE = """
 QWidget {{ font-size: 13px; }}
 QLabel[role="title"] {{ font-size: 26px; font-weight: 600; }}
 QLabel[role="heading"] {{ font-size: 16px; font-weight: 600; }}
+QLabel[role="display"] {{ font-size: 32px; font-weight: 600; }}
+QLabel[role="strong"] {{ font-size: 14px; font-weight: 600; }}
+QLabel[role="onfilm"] {{ color: #f1f6f9; font-size: 30px; font-weight: 600; }}
+QLabel[role="onfilm-quiet"] {{ color: #a9bac5; font-size: 14px; }}
 QLabel[role="quiet"] {{ color: {quiet}; }}
 QLabel[role="problem"] {{ color: {problem}; }}
 QLabel[role="note"] {{ color: {note}; }}
@@ -67,6 +71,12 @@ QPushButton:checked {{ background: {selected}; border-color: {accent}; }}
 QPushButton[role="main"] {{ background: {accent}; color: {on_accent}; border-color: {accent}; font-weight: 600; }}
 QPushButton[role="main"]:focus {{ border: 2px solid {ink}; }}
 QPushButton[role="main"]:disabled {{ background: {line}; color: {quiet}; border-color: {line}; }}
+QPushButton[role="folder"] {{ background: transparent; border: none; font-size: 16px; font-weight: 600; padding: 4px 26px 4px 0; text-align: left; }}
+QPushButton[role="folder"]:hover {{ color: {accent}; }}
+QPushButton[role="folder"]:focus {{ text-decoration: underline; border: none; padding: 4px 26px 4px 0; }}
+QPushButton[role="key"] {{ padding: 9px 40px 9px 14px; font-weight: 600; text-align: left; }}
+QPushButton[role="key"]:focus {{ padding: 8px 39px 8px 13px; }}
+QPushButton[role="key"][on="true"] {{ background: {accent}; border-color: {accent}; color: {on_accent}; }}
 QPushButton[role="link"] {{ background: transparent; border: none; color: {accent}; padding: 4px 0; text-align: left; }}
 QPushButton[role="link"]:hover, QPushButton[role="link"]:focus {{ text-decoration: underline; }}
 QPushButton[role="filter"] {{ padding: 4px 10px; }}
@@ -96,11 +106,14 @@ QHeaderView::section {{ background: {surface}; color: {quiet}; border: none; bor
 QSplitter::handle {{ background: {ground}; }}
 QProgressBar {{ background: {line}; border: none; border-radius: 3px; height: 6px; max-height: 6px; }}
 QProgressBar::chunk {{ background: {accent}; border-radius: 3px; }}
-QFrame#drop {{ background: {surface}; border: 2px dashed {slice}; border-radius: 10px; }}
-QFrame#drop[over="true"] {{ background: {selected}; border: 2px solid {accent}; }}
-QListWidget#sidebar {{ background: {surface}; border: 1px solid {line}; padding: 6px 0; }}
+QListWidget#sidebar {{ background: transparent; border: none; padding: 0; }}
 QTextEdit {{ background: {surface}; border: 1px solid {line}; padding: 8px; }}
 QFrame#side {{ background: {surface}; border: 1px solid {line}; }}
+QFrame#bar {{ background: {surface}; border: none; border-top: 1px solid {line}; }}
+QFrame#banner {{ background: {surface}; border: 1px solid {line}; border-radius: 6px; }}
+QFrame#card {{ background: {surface}; border: 1px solid {line}; border-radius: 8px; }}
+QFrame#row {{ background: transparent; border: none; border-bottom: 1px solid {ground}; }}
+QFrame#row:hover, QFrame#row:focus {{ background: {selected}; }}
 QFrame#choice {{ background: {surface}; border: 1px solid {line}; border-radius: 6px; }}
 QFrame#choice[on="true"] {{ border: 2px solid {accent}; }}
 QRadioButton, QCheckBox {{ spacing: 8px; }}
@@ -111,6 +124,7 @@ QCheckBox::indicator:checked {{ background: {accent}; border-color: {accent}; im
 QRadioButton::indicator:checked {{ background: {accent}; border-color: {accent}; image: url("{pictures}/dot-{name}.svg"); }}
 QCheckBox::indicator:disabled {{ border-color: {line}; }}
 QCheckBox::indicator:focus, QRadioButton::indicator:focus {{ border: 2px solid {accent}; }}
+QRadioButton::indicator:focus {{ border-radius: 9px; }}
 QRadioButton[role="choice"] {{ font-size: 15px; font-weight: 600; }}
 QScrollArea {{ background: transparent; border: none; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}

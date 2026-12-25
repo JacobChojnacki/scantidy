@@ -8,9 +8,10 @@ from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import QBoxLayout, QCheckBox, QFormLayout, QFrame, QHBoxLayout, QLineEdit, QScrollArea, QVBoxLayout, QWidget
 
+from scantidy.check.advice import advice
 from scantidy.decisions import Decision
 from scantidy.geometry import floats
-from scantidy.gui.basics import DropDown, button, empty, label
+from scantidy.gui.basics import DropDown, KeyButton, Sign, button, empty, label
 from scantidy.gui.fields import Fields, all_fields
 from scantidy.gui.picture import Picture
 from scantidy.gui.pixels import Loader, load_photo
@@ -25,7 +26,7 @@ MOST_FACTS = 5  # from tables, below the picture; the rest is one click away
 WINDOWS = {"As stored in the file": None, "Soft tissue": (50, 400), "Lung": (-600, 1500), "Bone": (400, 1800), "Brain": (40, 80)}
 
 
-class Decide(QWidget):
+class Decide(QFrame):
     """Keep or skip, and why. The answer to every hint: only a person can say whether it matters."""
 
     decided = Signal(object, str)  # True: skip, False: keep, None: undecided again; and the reason
@@ -34,29 +35,31 @@ class Decide(QWidget):
         super().__init__()
         self.made: Decision | None = None
         self.reason = ""  # what is offered as the reason
-        self.keep = button("Keep  (K)", "filter", lambda: self.press(False))
-        self.skip = button("Skip  (X)", "filter", lambda: self.press(True))
+        self.setObjectName("bar")
+        self.keep, self.skip = KeyButton("Keep", "K"), KeyButton("Skip", "X")
+        self.keep.clicked.connect(lambda: self.press(False))
+        self.skip.clicked.connect(lambda: self.press(True))
         self.keep.setToolTip("Looked at, and it is fine. It goes from the list on the left")
         self.about = label("", "quiet", wrap=False)
         self.why = QLineEdit()
         self.why.setPlaceholderText("Why? It is written beside every split")
         self.why.editingFinished.connect(self.explain)
         row = QHBoxLayout()
-        row.setSpacing(6)
-        row.addWidget(self.keep)
-        row.addWidget(self.skip)
-        row.addWidget(self.about)
-        row.addStretch()
+        row.setSpacing(8)
+        row.addWidget(self.keep, 1)
+        row.addWidget(self.skip, 1)
         both = QVBoxLayout(self)
-        both.setContentsMargins(0, 0, 0, 0)
-        both.setSpacing(6)
-        both.addLayout(row)
+        both.setContentsMargins(16, 10, 16, 14)
+        both.setSpacing(7)
+        both.addWidget(self.about)
         both.addWidget(self.why)
+        both.addLayout(row)
 
     def show_decision(self, made: Decision | None, subject: str, reason: str) -> None:
         self.made, self.reason = made, reason
-        self.about.setText({"patient": "this patient", "scan": "this scan", "photo": "this photo"}[subject])
-        self.skip.setToolTip(f"Leave {self.about.text()} out of copies, splits and training folders. The files stay as they are")
+        what = {"patient": "this patient", "scan": "this scan", "photo": "this photo"}[subject]
+        self.about.setText(f"Use {what}?" if made is None else f"You skip {what}." if made.skip else f"You keep {what}.")
+        self.skip.setToolTip(f"Leave {what} out of copies, splits and training folders. The files stay as they are")
         for pressed, on in ((self.keep, made is not None and not made.skip), (self.skip, made is not None and made.skip)):
             pressed.setProperty("on", on)
             pressed.style().unpolish(pressed)
@@ -108,7 +111,7 @@ class Details(QFrame):
         self.enlarge.toggled.connect(self.make_large)
         self.tools = QWidget()
         row = QHBoxLayout(self.tools)
-        row.setContentsMargins(16, 8, 16, 0)
+        row.setContentsMargins(16, 8, 16, 6)
         row.addWidget(self.window_choice)
         row.addStretch()
         row.addWidget(self.enlarge)
@@ -120,18 +123,24 @@ class Details(QFrame):
         column.addWidget(self.picture, 1)
         column.addWidget(self.strip)
         column.addWidget(self.tools)
-        self.text = self.build_text()
+        self.text, self.decide = self.build_text(), Decide()
         self.box = QBoxLayout(QBoxLayout.Direction.TopToBottom, self)
         self.box.setContentsMargins(0, 0, 0, 0)
         self.box.setSpacing(0)
+        side = QVBoxLayout()
+        side.setContentsMargins(0, 0, 0, 0)
+        side.setSpacing(0)
+        side.addWidget(self.text, 1)
+        side.addWidget(self.decide)  # always at the same place, whatever there is to read
+        self.side = QWidget()
+        self.side.setLayout(side)
         self.box.addWidget(above, 3)
-        self.box.addWidget(self.text, 2)
-        self.setMinimumWidth(360)
+        self.box.addWidget(self.side, 2)
+        self.setMinimumWidth(340)
         self.show_nothing()
 
     def build_text(self) -> QScrollArea:
         self.title = label(role="heading")
-        self.decide = Decide()
         self.findings = QVBoxLayout()
         self.findings.setSpacing(4)
         self.structures = QVBoxLayout()
@@ -150,7 +159,6 @@ class Details(QFrame):
         text.setSpacing(10)
         text.addWidget(self.title)
         text.addLayout(self.findings)
-        text.addWidget(self.decide)
         text.addLayout(self.structures)
         text.addLayout(self.facts)
         text.addWidget(self.everything, 0, Qt.AlignmentFlag.AlignLeft)
@@ -168,7 +176,7 @@ class Details(QFrame):
         """The picture takes the whole height, and the text moves beside it."""
         self.enlarge.setText("Back to the list" if on else "Enlarge")
         self.box.setDirection(QBoxLayout.Direction.LeftToRight if on else QBoxLayout.Direction.TopToBottom)
-        self.text.setMaximumWidth(360 if on else 16777215)
+        self.side.setMaximumWidth(360 if on else 16777215)
         self.enlarged.emit(on)
 
     # ---- what is shown
@@ -198,7 +206,7 @@ class Details(QFrame):
         self.tools.setVisible(bool(self.frames))
         own = facts_of(series, self.library.other_ids(series))
         known = self.known_about(series)
-        self.fill(series.name, series.findings, [*own[:2], *known[:MOST_FACTS], *own[2:]])  # first the person, then the scan
+        self.fill(name_of(series), series.findings, [*own[:2], *known[:MOST_FACTS], *own[2:]])  # first the person, then the scan
         self.everything.setVisible(len(known) > MOST_FACTS)
         self.show_structures(masks)
         self.more.setVisible(not series.is_volume and series.modality != "Slide")
@@ -259,7 +267,14 @@ class Details(QFrame):
         empty(self.findings)
         empty(self.structures)
         for finding in findings:
-            self.findings.addWidget(label(finding.text, finding.level))
+            line = QWidget()
+            row = QHBoxLayout(line)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(6)
+            row.addWidget(Sign(finding.level), 0, Qt.AlignmentFlag.AlignTop)
+            row.addWidget(label(finding.text), 1)
+            line.setToolTip(" ".join(advice(finding.code)))
+            self.findings.addWidget(line)
         while self.facts.rowCount():
             self.facts.removeRow(0)
         for name, value in facts:
@@ -343,6 +358,10 @@ class Details(QFrame):
     def close_loaders(self) -> None:
         for loader in (self.slices, self.photos, self.regions):
             loader.close()
+
+
+def name_of(series: Series) -> str:
+    return f"{series.kind} without a name" if series.name == "Unnamed series" else series.name
 
 
 def facts_of(series: Series, others: Sequence[str] = ()) -> list[tuple[str, str]]:

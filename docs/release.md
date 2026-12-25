@@ -22,6 +22,6 @@ The apps are not signed, so macOS and Windows warn when they are opened for the 
 - A warning if the scanner or the hospital alone tells the answer a model should learn
 - Hints about images with swapped names, and images that are cut off, turned or damaged, and segmentations in the wrong place
 - Compare two folders: which patients and images are in both
-- A new window: problems on the left, a large view with zoom, a ruler and CT windows
+- A new window: it starts with what is wrong and why it matters, explains every problem, works with the keyboard, and has a large view with zoom, a ruler and CT windows
 
 How well it works, and where it fails: `docs/results.md`. Look through the images before you share them. scantidy is not a medical device.

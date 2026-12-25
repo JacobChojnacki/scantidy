@@ -13,16 +13,18 @@ from PySide6.QtWidgets import QAbstractItemView, QApplication, QHeaderView, QLis
 from scantidy.check.library import brief
 from scantidy.fields import Fact
 from scantidy.gui import theme
+from scantidy.gui.basics import paint_sign
 from scantidy.gui.pixels import Loader, load_photo
 from scantidy.gui.strip import paint_strip
-from scantidy.model import PROBLEM, Finding, Library, Photo, Series
+from scantidy.model import NOTE, PROBLEM, Finding, Library, Photo, Series
 from scantidy.people import holdings, main_columns
 from scantidy.read.tables import main_facts
 
 COLUMNS = ["Patient", "Date", "Kind", "Series", "Slices", "What to look at"]
-WIDTHS = (98, 96, 108, 132, 116)
+WIDTHS = (98, 104, 102, 112, 90)
 PATIENT, DATE = 0, 1
-ROOM, OTHER = 400, "More"  # width of all columns with ticks
+LEVEL = Qt.ItemDataRole.UserRole + 1  # how serious the remark of a row is
+ROOM, OTHER = 330, "More"  # width of all columns with ticks
 WIDEST = 190  # for long patient IDs; still longer ones are shortened in the middle, because they differ at the end
 SLICES, REMARKS = 4, 5
 
@@ -40,19 +42,22 @@ def has_problem(series: list[Series]) -> bool:
     return any(f.level == PROBLEM for s in series for f in s.findings)
 
 
-def colour_of_row(library: Library, series: list[Series], remark: bool) -> QColor | None:
-    """Skipped rows step back; a remark that waits for a decision stands out."""
-    t = theme.current()
-    made = library.decisions.of(library, series[0]) if library.decisions else None
-    if made:
-        return QColor(t.quiet) if made.skip or remark else None
-    return QColor(t.problem if has_problem(series) else t.note) if remark and any(s.findings for s in series) else None
+def level_of(library: Library, series: list[Series]) -> str:
+    """The sign beside a row. None any more as soon as somebody has decided."""
+    if library.decisions and library.decisions.of(library, series[0]):
+        return ""
+    return PROBLEM if has_problem(series) else NOTE if any(s.findings for s in series) else ""
+
+
+def is_skipped(library: Library, series: Series) -> bool:
+    return bool(library.decisions) and library.decisions.skips(library, series)
 
 
 class SeriesModel(QAbstractTableModel):
     def __init__(self) -> None:
         super().__init__()
         self.library = Library("")
+        self.code = ""  # if only one kind of finding is shown
         self.rows: list[Series] = []
 
     def show(self, rows: list[Series]) -> None:
@@ -77,13 +82,15 @@ class SeriesModel(QAbstractTableModel):
             return self.text(series, column)
         if role == Qt.ItemDataRole.ToolTipRole:
             return remark_of(self.library, [series], whole=True) if column == REMARKS else self.text(series, column)
-        if role == Qt.ItemDataRole.ForegroundRole:
-            return colour_of_row(self.library, [series], column == REMARKS)
+        if role == Qt.ItemDataRole.ForegroundRole and is_skipped(self.library, series):
+            return QColor(theme.current().quiet)
+        if role == LEVEL:
+            return level_of(self.library, [series])
         return None
 
     def text(self, series: Series, column: int) -> str:
         if column == REMARKS:
-            return remark_of(self.library, [series])
+            return said_about([series], self.code) if self.code else remark_of(self.library, [series])
         slices = f"{series.frames:,}" if series.get("Rows") and series.modality != "Slide" else ""
         return (series.patient or "No ID", series.date, series.kind, series.name, slices)[column]
 
@@ -101,6 +108,27 @@ class SeriesModel(QAbstractTableModel):
         self.layoutChanged.emit()
 
 
+class RemarkDelegate(QStyledItemDelegate):
+    """The remark with its sign: a triangle for a problem, a dot for something to know."""
+
+    def paint(self, painter: QPainter, option, index) -> None:
+        self.initStyleOption(option, index)
+        text, level = option.text, index.data(LEVEL)
+        option.text = ""
+        option.widget.style().drawControl(QStyle.ControlElement.CE_ItemViewItem, option, painter, option.widget)
+        if not text:
+            return
+        area = option.rect.adjusted(9, 0, -6, 0)
+        if level:
+            paint_sign(painter, area.x(), area.center().y() + 0.5, level)
+            area.adjust(18, 0, 0, 0)
+        painter.save()
+        painter.setPen(QColor(theme.current().ink if level else theme.current().quiet))
+        text = painter.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, area.width())
+        painter.drawText(area, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
+        painter.restore()
+
+
 class StripDelegate(QStyledItemDelegate):
     """Draws the slice strip with the number of slices next to it."""
 
@@ -110,7 +138,7 @@ class StripDelegate(QStyledItemDelegate):
         option.text = ""
         option.widget.style().drawControl(QStyle.ControlElement.CE_ItemViewItem, option, painter, option.widget)
         area = option.rect.adjusted(8, 0, -8, 0)
-        room = 44
+        room = 36
         painter.save()
         if len(series.offsets) > 1:
             paint_strip(painter, QRectF(area.x(), area.center().y() - 5, area.width() - room - 10, 12), series)
@@ -129,8 +157,10 @@ class SeriesTable(QTableView):
     def __init__(self) -> None:
         super().__init__()
         self.rows = SeriesModel()
+        self.was_narrow = False
         self.setModel(self.rows)
         self.setItemDelegateForColumn(SLICES, StripDelegate(self))
+        self.setItemDelegateForColumn(REMARKS, RemarkDelegate(self))
         self.setItemDelegateForColumn(PATIENT, IdDelegate(self))
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -148,12 +178,21 @@ class SeriesTable(QTableView):
         header.setSectionResizeMode(REMARKS, QHeaderView.ResizeMode.Stretch)
         self.setAccessibleName("Scans")
 
+    def focus_on(self, code: str) -> None:
+        """With one kind of finding, there is room for the whole sentence."""
+        if code != self.rows.code:
+            self.rows.code = code
+            self.make_room(self.rows.library)
+
     def make_room(self, library: Library) -> None:
         """Columns for what is in the folder: wide enough for the patient IDs, and dates only if there are any."""
         self.rows.library, series = library, library.series
         longest = max((self.fontMetrics().horizontalAdvance(p) for p in {s.patient for s in series}), default=0)
-        self.setColumnWidth(PATIENT, max(WIDTHS[PATIENT], min(longest + 26, WIDEST)))
-        self.setColumnHidden(DATE, not any(s.date for s in series))
+        self.setColumnWidth(PATIENT, max(WIDTHS[PATIENT], min(longest + 26, WIDEST - 40)))
+        self.was_narrow = self.width() < 620
+        less = bool(self.rows.code) or self.was_narrow  # what there is to look at has the first right to the room
+        self.setColumnHidden(DATE, less or not any(s.date for s in series))
+        self.setColumnHidden(SLICES, less)
         self.setColumnHidden(REMARKS, not library.decisions and not any(s.findings for s in series))
         last = SLICES if self.isColumnHidden(REMARKS) else REMARKS
         for column in (SLICES, REMARKS):
@@ -161,6 +200,11 @@ class SeriesTable(QTableView):
             self.horizontalHeader().setSectionResizeMode(column, mode)
         if last == REMARKS:
             self.setColumnWidth(SLICES, WIDTHS[SLICES])
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if (self.width() < 620) != self.was_narrow:
+            self.make_room(self.rows.library)
 
     def chosen(self) -> list[Series]:
         return [self.rows.rows[i.row()] for i in self.selectionModel().selectedRows()]
@@ -186,6 +230,7 @@ class PeopleModel(QAbstractTableModel):
     def __init__(self) -> None:
         super().__init__()
         self.library = Library("")
+        self.code = ""  # if only one kind of finding is shown
         self.kinds: list[str] = []
         self.rest: list[str] = []  # kinds without a column of their own
         self.facts: list[Fact] = []
@@ -251,7 +296,7 @@ class PeopleModel(QAbstractTableModel):
             return "–" if not count else "✓" if count == 1 else f"{count}"
         if column < len(self.heads) - 1:
             return person.facts[column - 1 - len(self.kinds)] or "–"
-        return remark_of(self.library, person.series)
+        return said_about(person.series, self.code) if self.code else remark_of(self.library, person.series)
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         person, column = self.rows[index.row()], index.column()
@@ -267,9 +312,9 @@ class PeopleModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.TextAlignmentRole and self.is_kind(column):
             return Qt.AlignmentFlag.AlignCenter
         if role == Qt.ItemDataRole.ForegroundRole:
-            return (
-                QColor(theme.current().quiet) if text == "–" else colour_of_row(self.library, person.series, column == len(self.heads) - 1)
-            )
+            return QColor(theme.current().quiet) if text == "–" or is_skipped(self.library, person.series[0]) else None
+        if role == LEVEL and column == len(self.heads) - 1:
+            return level_of(self.library, person.series)
         return None
 
     def sort(self, column: int, order=Qt.SortOrder.AscendingOrder) -> None:
@@ -288,6 +333,7 @@ class PeopleTable(QTableView):
     def __init__(self) -> None:
         super().__init__()
         self.rows = PeopleModel()
+        self.remarks, self.plain = RemarkDelegate(self), QStyledItemDelegate(self)
         self.setModel(self.rows)
         self.setItemDelegateForColumn(PATIENT, IdDelegate(self))
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -304,8 +350,22 @@ class PeopleTable(QTableView):
         header.setStretchLastSection(True)
         self.setAccessibleName("Patients")
 
+    def focus_on(self, code: str) -> None:
+        """With one kind of finding, the ticks make room for the whole sentence."""
+        self.rows.code = code
+        self.make_room()
+
+    def make_room(self) -> None:
+        for column in range(1, len(self.rows.heads) - 1):
+            self.setColumnHidden(column, bool(self.rows.code))
+        self.show_remarks()
+
     def show_library(self, library: Library) -> None:
+        self.setItemDelegateForColumn(len(self.rows.heads) - 1, self.plain)
+        for column in range(1, len(self.rows.heads)):
+            self.setColumnHidden(column, False)
         self.rows.show_library(library)
+        self.setItemDelegateForColumn(len(self.rows.heads) - 1, self.remarks)
         measure = self.fontMetrics()
         longest = max((measure.horizontalAdvance(library.person(s)) for s in library.series), default=0)
         self.setColumnWidth(PATIENT, max(WIDTHS[PATIENT], min(longest + 26, WIDEST)))
@@ -320,7 +380,8 @@ class PeopleTable(QTableView):
 
     def show_remarks(self) -> None:
         library = self.rows.library
-        self.setColumnHidden(len(self.rows.heads) - 1, not library.decisions and not any(s.findings for s in library.series))
+        nothing = not self.rows.code and not library.decisions and not any(s.findings for s in library.series)
+        self.setColumnHidden(len(self.rows.heads) - 1, nothing)
 
     def shown_series(self) -> Series | None:
         index = self.currentIndex()
@@ -333,7 +394,12 @@ class PeopleTable(QTableView):
 def remarks(findings: list[Finding]) -> str:
     """The first one, and how many more."""
     findings = sorted({f.code: f for f in findings}.values(), key=lambda f: f.level != PROBLEM)
-    return (brief(findings[0]) + (f", and {len(findings) - 1} more" if len(findings) > 1 else "")) if findings else ""
+    return (brief(findings[0]) + (f"  +{len(findings) - 1}" if len(findings) > 1 else "")) if findings else ""
+
+
+def said_about(series: list[Series], code: str) -> str:
+    """What exactly was found, when the list shows only one kind of finding."""
+    return " ".join(dict.fromkeys(f.text for s in series for f in s.findings if f.code == code))
 
 
 class PhotoModel(QAbstractListModel):
@@ -378,10 +444,14 @@ class PhotoModel(QAbstractListModel):
 
 
 class PhotoDelegate(QStyledItemDelegate):
-    SIZE = QSize(172, 176)
+    LEAST = 172
+
+    def __init__(self, parent) -> None:
+        super().__init__(parent)
+        self.side = self.LEAST
 
     def sizeHint(self, option, index) -> QSize:
-        return self.SIZE
+        return QSize(self.side, self.side + 4)
 
     def paint(self, painter: QPainter, option, index) -> None:
         model, t = index.model(), theme.current()
@@ -422,7 +492,8 @@ class PhotoList(QListView):
         super().__init__()
         self.rows = PhotoModel()
         self.setModel(self.rows)
-        self.setItemDelegate(PhotoDelegate(self))
+        self.cells = PhotoDelegate(self)
+        self.setItemDelegate(self.cells)
         self.setViewMode(QListView.ViewMode.IconMode)
         self.setResizeMode(QListView.ResizeMode.Adjust)
         self.setMovement(QListView.Movement.Static)
@@ -431,7 +502,14 @@ class PhotoList(QListView):
         self.setBatchSize(500)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)  # so that the width does not depend on it
         self.setAccessibleName("Photos")
+
+    def resizeEvent(self, event) -> None:
+        room = self.viewport().width() - 4
+        self.cells.side = max(PhotoDelegate.LEAST, room // max(1, room // PhotoDelegate.LEAST))
+        self.setGridSize(QSize(self.cells.side, self.cells.side + 4))
+        super().resizeEvent(event)
 
     def chosen(self) -> list[Photo]:
         return [self.rows.rows[i.row()] for i in self.selectionModel().selectedIndexes()]
