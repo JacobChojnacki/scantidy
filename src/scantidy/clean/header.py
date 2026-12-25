@@ -81,12 +81,15 @@ def action_for(tag: int) -> str:
     return next((action for mask, value, action in masked if tag & mask == value), "")
 
 
-def clean_dataset(dataset: Dataset, coder: Coder, options: Options) -> Cleaned:
-    """Remove patient details from a dataset in place."""
+def clean_dataset(dataset: Dataset, coder: Coder, options: Options, ids: tuple[str, ...] = ()) -> Cleaned:
+    """Remove patient details from a dataset in place.
+
+    `ids`: everything this person is called, if there are several IDs. All files of one person then get one code.
+    """
     patient_id = str(dataset.get("PatientID") or "").strip()
-    person = patient_id or str(dataset.get("StudyInstanceUID") or dataset.get("SOPInstanceUID") or "unknown")
+    person = ids[0] if ids else patient_id or str(dataset.get("StudyInstanceUID") or dataset.get("SOPInstanceUID") or "unknown")
     code = coder.patient(person)
-    known = identifiers(dataset)
+    known = list(dict.fromkeys([*identifiers(dataset), *(i for i in ids if len(i) >= 4)]))
     keep_diffusion(dataset)
     Cleaner(coder, options, known, coder.shift(person)).visit(dataset)
     dataset.PatientName = code

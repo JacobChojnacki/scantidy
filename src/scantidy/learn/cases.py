@@ -13,6 +13,21 @@ from pathlib import Path
 from scantidy.model import Library, Photo, Series, nice_date
 
 PARTS = ("train", "validation", "test")
+
+
+def fold(number: int) -> str:
+    return f"fold {number}"
+
+
+def in_turn(part: str) -> tuple[int, int]:
+    """Training, validation and test in this order; folds by their number."""
+    return (0, PARTS.index(part)) if part in PARTS else (1, int(part.split()[-1]))
+
+
+def parts_of(cases: list[Case]) -> list[str]:
+    return sorted({c.part for c in cases}, key=in_turn)
+
+
 PART_WORDS = {
     "train": "train", "training": "train", "val": "validation", "valid": "validation", "validation": "validation",
     "dev": "validation", "test": "test", "testing": "test", "holdout": "test",

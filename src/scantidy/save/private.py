@@ -166,7 +166,7 @@ def _start_worker(secret: bytes, options: Options) -> None:
 def _clean_one(job: tuple) -> tuple[str, str, str, int, str]:
     """Runs in a worker process: (source, target, digest, places covered, problem)."""
 
-    source, target, kind, cover_text, alignment = job
+    source, target, kind, cover_text, alignment, ids = job
     covered = 0
     try:
         if kind == "slide":
@@ -181,7 +181,7 @@ def _clean_one(job: tuple) -> tuple[str, str, str, int, str]:
         elif is_volume(source):
             data = clean_volume(source, alignment)
         else:
-            data, cleaned = clean_dicom(source, _coder, _options, cover_text, alignment)
+            data, cleaned = clean_dicom(source, _coder, _options, cover_text, alignment, ids)
             covered = cleaned.places
         path = Path(target)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -220,6 +220,7 @@ def save_without_details(
     alignments, reasons, unclear = prepare_images(series, options.hide_faces, stop, progress)
     without_face = 0
     names: dict[int, str] = {}
+    called = library.ids_of_people()
     uses: Counter[tuple[str, str]] = Counter()
     for s in sorted(series, key=lambda s: s.is_mask):  # scans first
         reason = hold_back(s) or reasons.get((s.uid, s.patient), "")
@@ -230,8 +231,9 @@ def save_without_details(
         if reason:
             result.held_back += [(i.path, reason) for i in s.images]
             continue
-        code = coder.patient(s.patient or s.get("StudyInstanceUID") or s.first.uid or s.first.path)
-        patients[code] = (s.patient, s.get("PatientName"))
+        ids = called.get(s.patient.casefold(), ())
+        code = coder.patient(library.person(s) or s.get("StudyInstanceUID") or s.first.uid or s.first.path)
+        remember_person(patients, code, s)
         if (study := s.get("StudyInstanceUID")) not in studies[code]:
             studies[code].append(study)
         numbers[code] += 1
@@ -244,11 +246,11 @@ def save_without_details(
                 uses[code, name] += 1
                 name += f"_{uses[code, name]}" if uses[code, name] > 1 else ""
             names[id(s)] = name
-            jobs.append((s.first.path, str(work / f"Scans/NIfTI/{code}/{name}.nii.gz"), "nifti", False, alignment))
+            jobs.append((s.first.path, str(work / f"Scans/NIfTI/{code}/{name}.nii.gz"), "nifti", False, alignment, ()))
             continue
         if s.modality == "Slide":
             suffix = os.path.splitext(s.first.path)[1].lower()
-            jobs.append((s.first.path, str(work / f"Slides/{code}/slide {numbers[code]:03d}{suffix}"), "slide", False, None))
+            jobs.append((s.first.path, str(work / f"Slides/{code}/slide {numbers[code]:03d}{suffix}"), "slide", False, None, ()))
             continue
         place = f"study {studies[code].index(study) + 1}/series {numbers[code]:03d}"
         folder = f"Scans/{safe_name(s.modality, 'Unknown type')}/{code}/{place}"
@@ -256,13 +258,13 @@ def save_without_details(
             if image.damaged:
                 result.held_back.append((image.path, f"{image.damaged}."))
             else:
-                jobs.append((image.path, str(work / folder / f"{index:04d}.dcm"), "dicom", cover_text, alignment))
+                jobs.append((image.path, str(work / folder / f"{index:04d}.dcm"), "dicom", cover_text, alignment, ids))
     unique = [p for p in photos if not any(f.code == "copy" for f in p.findings)]
     for index, p in enumerate(unique, 1):
         if p.format in ("RAW", "GIF") or p.damaged:
             result.held_back.append((p.path, f"{p.damaged}." if p.damaged else f"{p.format} photos cannot be cleaned safely."))
         else:
-            jobs.append((p.path, str(work / "Photos" / f"photo {index:05d}"), "photo", False, None))
+            jobs.append((p.path, str(work / "Photos" / f"photo {index:05d}"), "photo", False, None, ()))
 
     rows = []
     source_kind = {job[0]: job[2] for job in jobs}
@@ -301,6 +303,13 @@ def save_without_details(
         result.link_table = save_link_table(options.project, patients)
     finish(work, result)
     return result
+
+
+def remember_person(patients: dict[str, tuple[str, str]], code: str, s: Series) -> None:
+    """The original IDs and names behind a code. Someone with two IDs has both in the list."""
+    before = patients.get(code, ("", ""))
+    said = (s.patient, s.get("PatientName"))
+    patients[code] = tuple("; ".join(dict.fromkeys(filter(None, [*old.split("; "), new]))) for old, new in zip(before, said))  # type: ignore[assignment]
 
 
 def save_link_table(project: str, patients: dict[str, tuple[str, str]]) -> Path:

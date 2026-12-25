@@ -54,8 +54,13 @@ column per kind of image, `labels to check.csv` lists labels that do not fit the
 `--even IDH`, or *Also spread evenly* in the window, spreads a column of a table evenly as well. The result says how many patients of each
 group are in each part. Columns with more than 12 different values cannot be spread.
 
+`--folds 5`, or *In 5 rounds* in the window, is for cross-validation: five equal parts, and each of them is the test once. With a small
+dataset, a single test set is a matter of luck. If the folder has label volumes, `splits_final.json` holds the same rounds for nnU-Net: copy
+it into the folder of the dataset in `nnUNet_raw` before planning, or in `nnUNet_preprocessed` afterwards. Cases are called like their
+label file without the ending: `Hip_001`, `BraTS2021_00100`.
+
 When scans and slides come from two archives, one person often has two numbers. If a CSV table in the folder has both numbers in one
-row, they are joined without asking for anything, and the result names the table. A table that leaves doubt joins nobody. Patients on
+row, they are joined without asking for anything, and the result names the table. In cleaned copies and volumes, such a person has one code. A table that leaves doubt joins nobody. Patients on
 JPEG files are read from names like `sub-01`, or from `--patients who.csv` (columns `file` and `patient`). `--keep files.csv` leaves
 everyone where they were when data is added.
 
@@ -70,7 +75,7 @@ scantidy table   FOLDER OUT.csv         one row per series (--patients, --struct
 scantidy copy    FOLDER TO              sorted copy
 scantidy share   FOLDER TO              copy without patient details (--research, --keep-faces)
 scantidy volumes FOLDER TO              NIfTI volumes with segmentations (--keep-faces)
-scantidy split   FOLDER TO              leak-free split (--shares 70 15 15, --seed, --keep, --patients, --even, --photos)
+scantidy split   FOLDER TO              leak-free split (--shares 70 15 15, --seed, --keep, --patients, --even, --folds, --photos)
 scantidy forget  FOLDER                 delete what scantidy remembers about a folder
 ```
 

@@ -13,7 +13,7 @@ The apps are not signed, so macOS and Windows warn when they are opened for the 
 - NIfTI volumes with segmentations on the same grid
 - Find patients by manufacturer, scanner, tube voltage, kernel, or any other DICOM field, also by a range
 - Use what CSV tables in the folder say about the patients: find them by it, or spread it evenly in a split
-- A split that keeps all kinds of images of a patient together, also when scans and slides use different numbers
+- A split that keeps all kinds of images of a patient together, also when scans and slides use different numbers, and 5 rounds for cross-validation with a file for nnU-Net
 - A new window: problems on the left, a large view with zoom, a ruler and CT windows
 
 How well it works, and where it fails: `docs/results.md`. Look through the images before you share them. scantidy is not a medical device.

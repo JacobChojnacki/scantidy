@@ -2,12 +2,20 @@
 
 import csv
 
+from datetime import datetime
+
 import numpy as np
+import pydicom
 import pytest
 
+from scantidy.clean.codes import Coder
+from scantidy.clean.header import Options
 from scantidy.learn.split import save_split
 from scantidy.main import main
 from scantidy.model import Library
+from scantidy.read.nifti import make_nifti
+from scantidy.save.private import save_without_details
+from scantidy.save.volumes import save_volumes
 from scantidy.scan import scan
 from scantidy.settings import SETTINGS, field_strength, maker, read_choice, values_in
 
@@ -170,3 +178,54 @@ def test_a_broken_table_does_no_harm(two_archives, content):
 
 def test_empty_library():
     assert Library("").patient_count == 0
+
+
+# ---- one person, one code
+
+
+def test_a_person_with_two_numbers_gets_one_code(make_scan, tmp_path):
+    """The CT knows the number of the MR in a comment, as it happens. Neither number may stay, and the time between both scans must."""
+    for i in range(3):
+        same = {"PatientName": "", "PatientBirthDate": "", "PatientSex": "", "BodyPartExamined": "CHEST", "StudyDescription": "Chest"}
+        make_scan(
+            f"mr/{i}", series=f"1.{i}", StudyInstanceUID=f"1.{i}", PatientID=f"MR-{i:03d}", Modality="MR", StudyDate="20240101", **same
+        )
+        make_scan(f"ct/{i}", series=f"2.{i}", StudyInstanceUID=f"2.{i}", PatientID=f"CLINIC{i}", StudyDate="20240131",
+                  SeriesDescription=f"Chest MR-{i:03d}", **same)  # fmt: skip
+    write(make_scan.folder, pairs(3))
+    library = scan(make_scan.folder)
+    (tmp_path / "out").mkdir()
+    result = save_without_details(library, library.series, [], tmp_path / "out", Options(research=True))
+    people = {}
+    for path in result.folder.rglob("*.dcm"):
+        ds = pydicom.dcmread(path)
+        people.setdefault(ds.PatientID, {})[ds.Modality] = ds.StudyDate
+        assert not any(word in path.read_bytes() for word in (b"CLINIC", b"MR-0"))
+    assert result.saved == 6 and len(people) == 3 and all(set(p) == {"CT", "MR"} for p in people.values())
+    assert all((nice(p["CT"]) - nice(p["MR"])).days == 30 for p in people.values())
+    assert {frozenset(row["patient ID"].split("; ")) for row in read(result.link_table)} == {
+        frozenset((f"CLINIC{i}", f"MR-{i:03d}")) for i in range(3)
+    }
+
+    volumes = make_nifti(np.random.default_rng(0).integers(0, 900, (12, 12, 6)).astype(np.int16), np.eye(4))
+    for name in ("sub-1", "sub-2", "P-1x_case 7", "P-2x_case 8"):
+        (tmp_path / "n" / name).mkdir(parents=True)
+        (tmp_path / "n" / name / f"{name}_t1.nii").write_bytes(volumes)
+    write(tmp_path / "n", [("a", "b"), ("sub-1", "case 7"), ("sub-2", "case 8")])
+    library = scan(tmp_path / "n")
+    assert library.patient_count == 2
+    saved = save_volumes(library, library.series, [], tmp_path / "out", Options(research=True, hide_faces=False))
+    assert sorted(len(list(p.iterdir())) for p in saved.folder.iterdir() if p.is_dir()) == [2, 2]
+
+
+def test_without_a_table_the_codes_stay_as_they_were(make_scan, tmp_path):
+    make_scan("a", PatientID="P1", BodyPartExamined="CHEST", StudyDescription="Chest")
+    library = scan(make_scan.folder)
+    (tmp_path / "out").mkdir()
+    result = save_without_details(library, library.series, [], tmp_path / "out")
+    [path] = result.folder.rglob("*.dcm")
+    assert pydicom.dcmread(path).PatientID == Coder.for_project("default").patient("P1")
+
+
+def nice(date):
+    return datetime.strptime(date, "%Y%m%d")

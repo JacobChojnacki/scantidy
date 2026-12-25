@@ -83,14 +83,16 @@ def edit_pixels(dataset: Dataset, cover_text: bool, alignment) -> tuple[int, boo
     return places, face_removed
 
 
-def clean_dicom(source: str, coder: Coder, options: Options, cover_text: bool = False, alignment=None) -> tuple[bytes, Cleaned]:
+def clean_dicom(
+    source: str, coder: Coder, options: Options, cover_text: bool = False, alignment=None, ids: tuple[str, ...] = ()
+) -> tuple[bytes, Cleaned]:
     """Return the cleaned file as bytes. Raises LeakError if a patient detail is still in it."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         dataset = open_dicom(source)
         places, _ = edit_pixels(dataset, cover_text, alignment)
         syntax = dataset.file_meta.TransferSyntaxUID  # after editing: changed pixels are stored uncompressed
-        cleaned = clean_dataset(dataset, coder, options)
+        cleaned = clean_dataset(dataset, coder, options, ids)
         cleaned.places = places
         if cover_text:
             dataset.DeidentificationMethodCodeSequence.append(method_code("113101", "Clean Pixel Data Option"))

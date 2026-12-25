@@ -45,7 +45,7 @@ def save_volumes(
     library: Library, series: list[Series], photos: list[Photo], parent: str | os.PathLike, options: Options | None = None,
     progress: Progress = nothing, stop: Callable[[], bool] = never,
 ) -> Result:  # fmt: skip
-    from scantidy.save.private import save_link_table
+    from scantidy.save.private import remember_person, save_link_table
 
     options = options or Options()
     check_target(library, parent, 2 * sum(s.size for s in series))
@@ -60,8 +60,8 @@ def save_volumes(
     for s in series:
         if s.is_mask or not (s.is_volume or s.modality in SCANS):
             continue
-        code = coder.patient(s.patient or s.get("StudyInstanceUID") or s.first.uid or s.first.path)
-        patients[code] = (s.patient, s.get("PatientName"))
+        code = coder.patient(library.person(s) or s.get("StudyInstanceUID") or s.first.uid or s.first.path)
+        remember_person(patients, code, s)
         numbers[code] += 1
         name = re.sub(r"\W+", "_", safe_description(s.name)).strip("_")
         name = name if re.search("[A-Za-z]{2}", name) else s.modality

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from scantidy import __version__
 from scantidy.fields import UNKNOWN
-from scantidy.learn.cases import PARTS, Case, kinds_of
+from scantidy.learn.cases import Case, kinds_of, parts_of
 from scantidy.learn.recognise import SAME
 from scantidy.model import Library, Photo, Series, plural
 
@@ -28,7 +28,7 @@ def remarks_on_people(library: Library, cases: list[Case]) -> list[str]:
     kinds = Counter(kinds_of(g) for g in groups)
     for kind, count in kinds.most_common() if len(kinds) > 1 else ():
         where = Counter(g[0].part for g in groups if kinds_of(g) == kind)
-        shown = ", ".join(f"{where[p]:,} in {p}" for p in PARTS if any(g[0].part == p for g in groups))
+        shown = ", ".join(f"{where[p]:,} in {p}" for p in parts_of(cases))
         found.append(f"{kind.replace(', ', ' and ')}: {plural(count, 'patient')}, {shown}.")
     return found
 
@@ -36,7 +36,7 @@ def remarks_on_people(library: Library, cases: list[Case]) -> list[str]:
 def remarks_on_facts(facts: list[str], cases: list[Case]) -> list[str]:
     """How well each fact from a table was spread, in patients: "IDH in train / validation / test: mutant 62 / 13 / 14"."""
     people = {(c.group, c.patient): c for c in cases}.values()
-    parts = [p for p in PARTS if any(c.part == p for c in cases)]
+    parts = parts_of(cases)
     found = []
     for number, fact in enumerate(facts):
         counts = Counter((c.about[number], c.part) for c in people)
@@ -128,11 +128,25 @@ def with_label(label: str, cases: list[Case]) -> int:
     return sum(c.label == label for c in cases)
 
 
+def rounds(folds: int) -> str:
+    return (
+        f"{folds} rounds: in round 1, test on fold 1 and train on all others, in round 2 test on fold 2, and so on. "
+        f"Everyone is tested once. The result is the mean of the {folds} rounds."
+    )
+
+
 def card(
-    library: Library, cases: list[Case], notes: list[str], seed: int, shares: tuple[float, float, float], facts: Sequence[str] = ()
+    library: Library,
+    cases: list[Case],
+    notes: list[str],
+    seed: int,
+    shares: tuple[float, float, float],
+    facts: Sequence[str] = (),
+    folds: int = 0,
 ) -> str:
     """A dataset card: what the files can tell, and which questions only a person can answer."""
-    parts = [p for p in PARTS if any(c.part == p for c in cases)]
+    parts = parts_of(cases)
+    how = rounds(folds) if folds else f"Shares {' / '.join(f'{100 * s / sum(shares):.0f}' for s in shares)}."
     lines = ["# Dataset card", "", f"Written by scantidy {__version__} on {date.today()}. It contains no patient names or IDs.", ""]
 
     def table(head: str, rows: list[tuple[str, Callable[[list[Case]], object]]]) -> None:
@@ -178,7 +192,7 @@ def card(
         ]
     lines += [
         "## How it was divided", "",
-        f"Shares {' / '.join(f'{100 * s / sum(shares):.0f}' for s in shares)}, seed {seed}. A group is everything tied together by patient ID, "
+        f"{how} Seed {seed}. A group is everything tied together by patient ID, "
         f"name and birth date, study, or equal look (similarity {SAME} or more). Groups are never cut. {', '.join(['Label', 'kinds of images', 'manufacturer', 'sex', *facts])} are spread evenly.", "",
         "## To be answered by you", "",
         *(f"- {q}" for q in (

@@ -1,4 +1,6 @@
 import csv
+import gzip
+import json
 import os
 import tempfile
 
@@ -12,6 +14,7 @@ from PIL import Image as Pillow
 
 from scantidy.learn.cases import PARTS
 from scantidy.learn.split import save_split
+from scantidy.read.nifti import make_nifti
 from scantidy.scan import scan
 
 LISTED = "utf-8-sig"
@@ -237,3 +240,52 @@ def test_the_same_lettering_does_not_make_two_people_one():
     for partner, same in ((other, False), (copy, True)):
         count, move = in_arrangement(one.places, one.points, partner.places, partner.points)
         assert count >= 12 and (laid_over(one.small, partner.small, move) >= 0.75) is same
+
+
+def test_in_rounds_everyone_is_tested_once(cohort, tmp_path):
+    result = split(cohort.folder, tmp_path / "out", folds=5)
+    people = {r["patient"]: r["part"] for r in rows(result, "patients.csv")}
+    assert len(rows(result, "patients.csv")) == len(people) == 20
+    assert {part: list(people.values()).count(part) for part in people.values()} == {f"fold {n}": 4 for n in range(1, 6)}
+    assert list(result.counts) == [f"fold {n}" for n in range(1, 6)] and not (result.folder / "splits_final.json").exists()
+    assert "5 rounds" in result.notes[0] and "5 rounds" in (result.folder / "dataset card.md").read_text(encoding="utf-8")
+
+
+def volumes(folder, names):
+    random = np.random.default_rng(0)
+    for scan_name, mask_name in names:
+        voxels = random.integers(0, 900, (16, 16, 8)).astype(np.int16)
+        for name, data in ((scan_name, voxels), (mask_name, (voxels > 700).astype(np.uint8))):
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_bytes(gzip.compress(make_nifti(data, np.eye(4))))
+
+
+@pytest.mark.parametrize("scan_name, mask_name, case", [
+    ("imagesTr/Hip_{:03d}_0000.nii.gz", "labelsTr/Hip_{:03d}.nii.gz", "Hip_{:03d}"),
+    ("BraTS2021_{0:05d}/BraTS2021_{0:05d}_flair.nii.gz", "BraTS2021_{0:05d}/BraTS2021_{0:05d}_seg.nii.gz", "BraTS2021_{:05d}"),
+])  # fmt: skip
+def test_nnunet_can_read_the_rounds(tmp_path, scan_name, mask_name, case):
+    volumes(tmp_path / "in", [(scan_name.format(i), mask_name.format(i)) for i in range(12)])
+    result = split(tmp_path / "in", tmp_path / "out", folds=5)
+    made = json.loads((result.folder / "splits_final.json").read_text())
+    everyone = {case.format(i) for i in range(12)}
+    assert len(made) == 5 and all(set(r) == {"train", "val"} for r in made)
+    assert all(set(r["train"]) | set(r["val"]) == everyone and not set(r["train"]) & set(r["val"]) for r in made)
+    assert sorted(name for r in made for name in r["val"]) == sorted(everyone)
+    assert any("12 cases" in n and "nnU-Net" in n for n in result.notes)
+
+
+def test_no_file_for_nnunet_if_all_masks_have_the_same_name(tmp_path):
+    volumes(tmp_path / "in", [(f"sub-{i}/t1.nii.gz", f"sub-{i}/seg.nii.gz") for i in range(6)])
+    result = split(tmp_path / "in", tmp_path / "out", folds=3)
+    assert not (result.folder / "splits_final.json").exists() and any("No file for nnU-Net" in n for n in result.notes)
+
+
+def test_rounds_can_grow_and_are_not_mixed_with_other_parts(cohort, tmp_path):
+    once, five = split(cohort.folder, tmp_path / "a"), split(cohort.folder, tmp_path / "b", folds=5)
+    again = split(cohort.folder, tmp_path / "c", folds=5, seed=9, keep=five.folder / "files.csv")
+    assert [r["part"] for r in rows(again, "patients.csv")] == [r["part"] for r in rows(five, "patients.csv")]
+    with pytest.raises(ValueError, match="other parts: test, train, validation"):
+        split(cohort.folder, tmp_path / "d", folds=5, keep=once.folder / "files.csv")
+    with pytest.raises(ValueError, match="Between 2 and 20"):
+        split(cohort.folder, tmp_path / "e", folds=1)

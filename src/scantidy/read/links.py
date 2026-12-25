@@ -54,8 +54,9 @@ def link_masks(all_series: list[Series]) -> None:
             s.masks.append(mask)
 
 
-def case_name(path: str) -> str:
+def case_name(path: str, as_written: bool = False) -> str:
     """nnU-Net and others keep scans and labels in two folders: imagesTr/hip_001_0000.nii.gz, labelsTr/hip_001.nii.gz."""
-    name = re.sub(r"_\d{4}$|(?<=mask)_\d+$", "", stem(path).removesuffix(".seg").removesuffix("-label")).casefold()
+    name = re.sub(r"_\d{4}$|(?<=mask)_\d+$", "", stem(path).removesuffix(".seg").removesuffix("-label"))
+    name = name if as_written else name.casefold()
     words = rf"(?:{CONTRASTS}|image|img|scan|volume|dseg|segmentation|gt|labelmap|roi)"
-    return re.sub(rf"(?:[-_. ]{words})+$", "", name)
+    return re.sub(rf"(?i:[-_. ]{words})+$", "", name)

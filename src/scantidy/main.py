@@ -61,6 +61,9 @@ def parser() -> argparse.ArgumentParser:
     split.add_argument(
         "--even", action="append", default=[], metavar="COLUMN", help="also spread this evenly; from a table in the folder, e.g. --even IDH"
     )
+    split.add_argument(
+        "--folds", type=int, default=0, metavar="N", help="cross-validation: N equal parts instead of --shares, e.g. --folds 5"
+    )
     split.add_argument("--photos", action="store_true", help="divide the photos instead of the scans")
     split.add_argument(
         "--patients", default="", metavar="TABLE.CSV", help="who is on which picture: a CSV with the columns file and patient"
@@ -154,6 +157,7 @@ def command_line(options: argparse.Namespace) -> int:
             options.photos,
             options.patients,
             options.even,
+            options.folds,
             show_progress,
         )
         for part, (groups, count) in result.counts.items():

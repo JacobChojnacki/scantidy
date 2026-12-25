@@ -38,7 +38,7 @@ If a CSV table with patient data lies in the folder, its columns work too: IDH s
 | **Sorted copy** | Folders by patient and study |
 | **Copy without patient details** | Names, dates, writing in images and faces are removed |
 | **Volumes for research** | One NIfTI file per scan, masks on the same grid |
-| **Split** | Training, validation and test. A patient is never in two parts, also when scans and slides use different numbers. Diagnosis or IDH status can be spread evenly |
+| **Split** | Training, validation and test. A patient is never in two parts, also when scans and slides use different numbers. Diagnosis or IDH status can be spread evenly. Also in 5 rounds, for cross-validation |
 | **Table** | Patients, scans and structures as CSV |
 
 ## Good to know

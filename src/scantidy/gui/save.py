@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QProgressBar,
@@ -140,19 +141,26 @@ class SaveDialog(QDialog):
             text.setContentsMargins(26, 0, 0, 4)
             inside.addWidget(text)
 
-        self.even = QWidget()  # only for the split, and only if a table in the folder says something
-        line = QHBoxLayout(self.even)
-        line.setContentsMargins(26, 6, 0, 0)
+        self.how = QWidget()  # only for the split
+        both = QGridLayout(self.how)
+        both.setContentsMargins(26, 6, 0, 0)
+        both.setColumnStretch(2, 1)
+        self.rounds = DropDown()
+        self.rounds.setAccessibleName("How")
+        self.rounds.addItem("Once: 70 % training, 15 % validation, 15 % test", 0)
+        self.rounds.addItem("In 5 rounds: everyone is tested once", 5)
+        both.addWidget(label("How", wrap=False), 0, 0)
+        both.addWidget(self.rounds, 0, 1)
         self.spread = DropDown()
         self.spread.setAccessibleName("Also spread evenly")
         self.spread.addItem("nothing else", "")
         for fact in self.library.facts:
             if fact.spreads:
                 self.spread.addItem(fact.title, fact.title)
-        line.addWidget(label("Also spread evenly", wrap=False))
-        line.addWidget(self.spread)
-        line.addStretch()
-        self.frames[SPLIT].inside.addWidget(self.even)
+        if self.spread.count() > 1:
+            both.addWidget(label("Also spread evenly", wrap=False), 1, 0)
+            both.addWidget(self.spread, 1, 1)
+        self.frames[SPLIT].inside.addWidget(self.how)
 
         row = QHBoxLayout()
         self.scope = DropDown()
@@ -187,7 +195,7 @@ class SaveDialog(QDialog):
         if kind in (PRIVATE, VOLUMES):
             self.frames[kind].inside.addWidget(self.extra)  # the same two questions for both
         self.extra.setVisible(kind in (PRIVATE, VOLUMES))
-        self.even.setVisible(kind == SPLIT and self.spread.count() > 1)
+        self.how.setVisible(kind == SPLIT)
         for widget in (self.research, self.research_text):
             widget.setVisible(bool(series) and kind == PRIVATE)
         size = sum(s.size for s in series) + sum(p.size for p in photos)
@@ -217,7 +225,13 @@ class SaveDialog(QDialog):
         _, series, photos = self.scopes[self.scope.currentIndex()]
         what = (self.library, series, photos, parent)
         if kind == SPLIT:
-            self.work = Work(save_split, *what, pictures=self.pictures, even=[name] if (name := self.spread.currentData()) else [])
+            self.work = Work(
+                save_split,
+                *what,
+                pictures=self.pictures,
+                even=[name] if (name := self.spread.currentData()) else [],
+                folds=self.rounds.currentData(),
+            )
         elif kind in (PRIVATE, VOLUMES):
             options = Options(research=kind == VOLUMES or self.research.isChecked(), hide_faces=self.faces.isChecked())
             self.work = Work(save_without_details if kind == PRIVATE else save_volumes, *what, options=options)

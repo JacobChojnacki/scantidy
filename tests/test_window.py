@@ -107,6 +107,15 @@ def test_split_shows_the_parts(opened, make_scan, tmp_path):
     wait(lambda: dialog.pages.currentIndex() == 2)
     assert "from 1 independent group" in dialog.summary.text() and dialog.outcome.counts["test"][0] == 1
 
+    rounds = SaveDialog(opened.found.library, opened.found.scopes(), opened)
+    rounds.show()
+    rounds.kinds.button(SPLIT).setChecked(True)
+    assert rounds.rounds.currentData() == 0 and not rounds.spread.isVisible()  # once is the default, and there is no table
+    rounds.rounds.setCurrentIndex(1)
+    rounds.save_to(str(tmp_path / "out"))
+    wait(lambda: rounds.pages.currentIndex() == 2)
+    assert "Fold 5: " in rounds.summary.text() and "5 rounds" in rounds.reasons.text()
+
 
 def test_only_what_the_search_shows_is_saved(opened):
     found = opened.found
@@ -338,9 +347,9 @@ def test_columns_of_a_table_get_buttons_and_can_be_spread(opened, make_scan):
     assert [b.text() for b in row.others] == ["age", "IDH: wildtype"]
     dialog = SaveDialog(opened.found.library, opened.found.scopes(), opened)
     dialog.show()
-    assert not dialog.even.isVisible()
+    assert not dialog.how.isVisible()
     dialog.kinds.button(SPLIT).setChecked(True)
-    assert dialog.even.isVisible() and [dialog.spread.itemText(i) for i in range(3)] == ["nothing else", "IDH", "age"]
+    assert dialog.how.isVisible() and [dialog.spread.itemText(i) for i in range(3)] == ["nothing else", "IDH", "age"]
 
 
 def test_a_folder_that_says_nothing_explains_why(window, tmp_path):

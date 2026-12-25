@@ -176,6 +176,14 @@ class Library:
         """The patient. One name for everyone who has several IDs, as when scans and slides come from two archives."""
         return self.people.get(item.patient.casefold(), item.patient)
 
+    def ids_of_people(self) -> dict[str, tuple[str, ...]]:
+        """ID in small letters -> everything this person is called, the common name first. Only people whom a table joined."""
+        called: dict[str, dict[str, None]] = {}
+        for item in self.items:
+            if item.patient.casefold() in self.people:
+                called.setdefault(self.person(item), {})[item.patient] = None
+        return {number: tuple(dict.fromkeys([person, *called.get(person, ())])) for number, person in self.people.items()}
+
     @property
     def items(self) -> list[Series | Photo]:
         return [*self.series, *self.photos]
