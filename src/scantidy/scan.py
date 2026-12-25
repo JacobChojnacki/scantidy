@@ -18,6 +18,7 @@ from concurrent.futures.process import BrokenProcessPool
 
 from scantidy.check.library import check_library
 from scantidy.config import IGNORED_FILES, IGNORED_FOLDERS
+from scantidy.decisions import Decisions
 from scantidy.model import Image, Library, Photo, Record
 from scantidy.read.cache import Cache
 from scantidy.read.files import read_file
@@ -45,6 +46,7 @@ def scan(
         raise NotADirectoryError(f"This folder does not exist: {root}")
     started = time.perf_counter()
     library = Library(root)
+    library.decisions = Decisions(root if remember else "")
     files = {}
     for path, size, mtime in walk(root, library.unreadable):
         files[path] = (size, mtime)

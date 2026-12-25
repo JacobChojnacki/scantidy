@@ -25,12 +25,45 @@ of images, because only then is it clear what is usual. It finds
 - two sequences of one patient with swapped names, for example a T1 that is called T1ce
 - images that are cut off, turned or damaged
 
+- segmentations of volumes that mark the empty background, or fit better on the other side of the body. The second needs 20 patients in whom
+  the marked place is usually brighter or darker than its mirror image, as tumours are
+
 It is a hint, not a proof: look at the image before you change anything. Noise is not noticed. [How well it works](results.md)
+
+## Keep or skip
+
+`K` keeps and `X` skips the patient in the picture, and goes on with the next one. The same can be done with the buttons beside the picture,
+where you can also write why. The same button again takes it back. If several rows are selected, it counts for all of them. In the list of
+*Scans*, it is about this one scan, and a segmentation goes with its scan.
+
+- Whoever is skipped is left out of copies, volumes, splits, tables and nnU-Net folders. The files themselves are not touched.
+- Whoever is decided about disappears from *What to look at*, so the list on the left shows what is still to do.
+- `skipped.csv` lies in every split and nnU-Net folder and says who was skipped, why and when. Copies without patient details and volumes do
+  not have it, because it names patients.
+- Recipes contain the decisions, so somebody else gets the same patients.
+- Decisions are kept in your private application folder, also after an update. *Forget these folders* deletes them, after asking.
+
+On the command line: `scantidy skip FOLDER PATIENT --because "T1 and T2 swapped"`, `--undo` to take it back, and `--all` with any other
+command to use everybody once.
+
+**Pictures** shows the middle of every scan, one kind of image at a time. For segmentations it shows the middle of what is marked, with its
+outline.
+
+## What a model could cheat with
+
+A model that is to recognise a mutation may learn to recognise the hospital instead, if nearly everyone with the mutation comes from there. It
+then looks good in every test on the same data. So for each main column of a table, scantidy counts how often the scanner, the voltage, the
+size of the images, the hospital in the patient ID (TCGA-**DU**-6399) or a column such as *Site* alone gives the right answer. It warns if this
+is much better than guessing and hardly chance (below 1 in 100, over all comparisons for a column). The warning stands in the window before the
+split, in the result and in the dataset card. `scantidy shortcuts FOLDER --fact IDH` lists them all.
+
+“Right in 89 of 100” counts every group the same, so that a rare group matters as much as a common one. A warning does not mean that the data is
+useless. It means that a good result has to be confirmed on hospitals the model has not seen.
 
 ## Finding patients by how they were scanned
 
-Buttons above the list choose by manufacturer, scanner, tube voltage, kernel, field strength and slice thickness. “SIEMENS” and “Siemens
-Healthineers” are one manufacturer, 2.89 T and 3.0 are one field strength. *More fields* lists every other field in the files, with
+*Filter* chooses by manufacturer, scanner, tube voltage, kernel, field strength and slice thickness. “SIEMENS” and “Siemens
+Healthineers” are one manufacturer, 2.89 T and 3.0 are one field strength. *Any other field* lists every other field in the files, with
 examples. Numbers, ages and dates can also be chosen by a range. Several values of one field mean “or”, several fields mean “and”.
 
 Fields outside the short list that is read when a folder is opened are read when you ask for them: from the first, middle and last file
@@ -40,7 +73,7 @@ sequences about other images. A segmentation has the settings of its scan. NIfTI
 **Tables next to the images.** NIfTI files hold only the image. What is known about the patients is then often in a CSV table, and if one
 lies in the folder, its columns can be chosen like DICOM fields. Two shapes are understood: one row per patient with a column for each
 fact, and one row per fact with the columns patient, name and value. The table is found by the patient IDs in it. Facts that divide most
-patients into a few groups, such as IDH status, get a button of their own; all others are under *More fields*. *Any value* finds everyone
+patients into a few groups, such as IDH status, are in the menu; all others are under *Any other field*. *Any value* finds everyone
 for whom something is stored, for example every patient with any mutation of a gene. Columns with file names or notes are left out.
 
 *Everything of these patients* adds their other scans, slides and segmentations.
@@ -48,7 +81,7 @@ for whom something is stored, for example every patient with any mutation of a g
 **Must have** leaves only patients who have all the kinds of images you tick, or a value in a table. A kind is the name of a sequence if many
 patients have one of that name (flair, t1ce), and otherwise CT, MR, Slide and so on.
 
-**Recipe** saves the words, fields and ranges you chose as a small JSON file. Opened in the same folder, it finds the same patients; in
+**A recipe** saves the words, fields and ranges you chose as a small JSON file. Opened in the same folder, it finds the same patients; in
 another folder, it says what is different. Every split of the whole folder or of what the list shows also writes a `recipe.json`, with its
 shares and its seed. With it, and the same images, the split comes out the same. Rows selected by hand, or by a kind of problem on the left,
 are not in a recipe.
@@ -115,6 +148,8 @@ scantidy copy    FOLDER TO              sorted copy
 scantidy share   FOLDER TO              copy without patient details (--research, --keep-faces, --add COLUMN)
 scantidy volumes FOLDER TO              NIfTI volumes with segmentations (--keep-faces, --add COLUMN)
 scantidy split   FOLDER TO              leak-free split (--shares 70 15 15, --seed, --keep, --patients, --even, --folds, --photos)
+scantidy shortcuts FOLDER               what tells the answer without the images (--fact); exit code 1 if anything does
+scantidy skip    FOLDER PATIENT ...     leave patients out from now on (--because, --undo)
 scantidy nnunet  FOLDER TO              folder for nnU-Net (--image, --even, --seed)
 scantidy compare FOLDER OTHER           patients and images in both folders (--save OUT.CSV); exit code 1 if there are any
 scantidy forget  FOLDER                 delete what scantidy remembers about a folder

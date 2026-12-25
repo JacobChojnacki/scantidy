@@ -20,13 +20,16 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from scantidy.decisions import write_skipped
 from scantidy.fields import MOST_GROUPS, UNKNOWN, Fact, find_fact
 from scantidy.learn.card import card, remarks, remarks_on_facts, remarks_on_people, rounds
 from scantidy.learn.cases import PARTS, Case, fold, in_turn, kinds_of, make_cases, tie
 from scantidy.learn.labels import doubtful_labels
 from scantidy.learn.recognise import Look, find_equal, look_at
+from scantidy.learn.shortcuts import find_shortcuts
 from scantidy.model import Library, Photo, Series, plural
 from scantidy.read.links import case_name
+from scantidy.read.tables import main_facts
 from scantidy.recipe import save_recipe
 from scantidy.save.files import Result, check_target, finish, never, new_folder, nothing
 from scantidy.save.tables import write_csv
@@ -106,6 +109,9 @@ def save_split(
         library, [] if pictures else series, photos if pictures else [], sizes, seed, earlier, given, spread, progress, stop
     )
     altered = len(set(tied) - set(equal))
+    # Whatever is to be spread evenly is probably what a model should learn. Without it, the main columns of the tables are looked at.
+    told = find_shortcuts(library, series, spread or main_facts(library))
+    first = {s.fact: s for s in reversed(told)}  # one for each fact: the strongest
     doubtful = doubtful_labels(looks, [c.label for c in cases], [c.group for c in cases])
     place = partial(place_in, library.root)
     nnunet, about_nnunet = nnunet_rounds(cases, place) if folds else ([], [])
@@ -114,6 +120,7 @@ def save_split(
         *(remarks_on_people(library, cases)),
         *(remarks_on_facts([f.title for f in spread], cases)),
         *remarks(cases, equal, altered, len(doubtful), skipped),
+        *(s.text() for s in told if first[s.fact] is s),
     ]
     progress(1, 1)
 
@@ -139,6 +146,9 @@ def save_split(
     if doubtful:
         rows = ([place(cases[i].paths[0]), cases[i].label, better, f"{doubt:.2f}"] for i, better, doubt in doubtful)
         write_csv(work / "labels to check.csv", ["file", "label", "looks more like", "doubt"], rows)
+    if skipped_text := write_skipped(library, [*series, *photos], work):
+        notes.append(skipped_text)
+        result.saved += 1
     if recipe is not None:
         how = {"folds": folds} if folds else {"shares": list(shares)}
         save_recipe(recipe | {"split": how | {"seed": seed, "even": [f.title for f in spread]}}, work / "recipe.json")

@@ -44,12 +44,17 @@ def parser() -> argparse.ArgumentParser:
         command.add_argument(
             "--recipe", default="", metavar="FILE", help="choose as in this recipe.json, which a split or the window has written"
         )
+        command.add_argument("--all", action="store_true", help="also what you decided to skip")
         command.add_argument("--whole-patients", action="store_true", help="with --with: everything of the patients who have such a scan")
         return command
 
     add("open", "Open the window with a folder")
     check = add("check", "List all problems. Ends with code 1 when there are any")
-    check.add_argument("--images", action="store_true", help="also look at the images: swapped names, cut off or turned (slower)")
+    check.add_argument(
+        "--images",
+        action="store_true",
+        help="also look at the images: swapped names, cut off or turned, marked in the wrong place (slower)",
+    )
     add("fields", "List the DICOM fields and what tables in the folder say, with examples, to use with --with")
     table = add("table", "Save the metadata as a CSV table", "CSV file to write")
     kind = table.add_mutually_exclusive_group()
@@ -100,6 +105,13 @@ def parser() -> argparse.ArgumentParser:
     )
     nnunet.add_argument("--even", action="append", default=[], metavar="COLUMN", help="spread a column of a table evenly over the rounds")
     nnunet.add_argument("--seed", type=int, default=0, help="another number gives other rounds")
+    shortcuts = add("shortcuts", "Can the scanner or the hospital alone tell the answer, such as IDH status? A model would learn that")
+    shortcuts.add_argument("--fact", action="append", default=[], metavar="COLUMN", help="what a model should learn, e.g. --fact IDH")
+    skip = commands.add_parser("skip", help="Leave patients out of copies, splits and training folders from now on")
+    skip.add_argument("folder")
+    skip.add_argument("patients", nargs="*", metavar="PATIENT", help="patient IDs; without any, the decisions so far are listed")
+    skip.add_argument("--because", default="", metavar="TEXT", help="why; it is written beside every split")
+    skip.add_argument("--undo", action="store_true", help="use these patients again")
     compare = add("compare", "Find patients and images that are in two folders, for example in training and test", "the other folder")
     compare.add_argument("--save", default="", metavar="OUT.CSV", help="write the list to this file")
     forget = commands.add_parser("forget", help="Delete what scantidy remembers about a folder")
@@ -140,6 +152,7 @@ def main(arguments: list[str] | None = None) -> int:
 
 
 def command_line(options: argparse.Namespace) -> int:
+    from scantidy.decisions import Decisions
     from scantidy.read.cache import Cache
     from scantidy.save.private import save_without_details
     from scantidy.save.sorted import save_sorted
@@ -150,17 +163,23 @@ def command_line(options: argparse.Namespace) -> int:
         import os
 
         Cache(os.path.abspath(options.folder)).forget()
+        Decisions(os.path.abspath(options.folder)).forget()
         return 0
 
     library = scan(options.folder, show_progress)
     print(summary(library))
+    if options.command == "skip":
+        return decide(options, library)
     series, photos, recipe = select(options, library)
+
+    if options.command == "shortcuts":
+        return list_shortcuts(options, library, series)
 
     if options.command == "check":
         if options.images:
-            from scantidy.learn.odd import check_images
+            from scantidy.learn.odd import look_closer
 
-            for one, finding in check_images(library, show_progress):
+            for one, finding in look_closer(library, show_progress):
                 one.findings.append(finding)
         found = [(label(s), f) for s in series for f in s.findings] + [(p.path, f) for p in photos for f in p.findings]
         for name, finding in found:
@@ -208,8 +227,39 @@ def command_line(options: argparse.Namespace) -> int:
     return int(bool(result.failed))
 
 
+def decide(options: argparse.Namespace, library: Library) -> int:
+    from scantidy.decisions import PATIENT
+
+    names = {i.casefold(): library.person(s) for s in library.items for i in (s.patient, library.person(s)) if i}
+    names |= {i.casefold(): person for ids in library.ids_of_people().values() for person in ids[:1] for i in ids}
+    if unknown := [p for p in options.patients if p.casefold() not in names]:
+        raise ValueError(f"Nobody here is called {', '.join(unknown)}.")
+    for patient in options.patients:
+        library.decisions.decide((PATIENT, names[patient.casefold()]), None if options.undo else True, options.because)
+    for made in library.decisions.made.values():
+        print(f"{'skip' if made.skip else 'keep'}  {made.id}" + (f": {made.because}" if made.because else ""))
+    return 0
+
+
+def list_shortcuts(options: argparse.Namespace, library: Library, series: list[Series]) -> int:
+    from scantidy.learn.shortcuts import find_shortcuts
+    from scantidy.learn.split import fact_to_spread
+    from scantidy.read.tables import main_facts
+
+    facts = [fact_to_spread(name, library) for name in options.fact] or main_facts(library)
+    if not facts:
+        raise ValueError("No table in the folder says what a model could learn about these patients.")
+    found = find_shortcuts(library, series, facts, show_progress)
+    for one in found:
+        print(f"note: {one.text()}")
+    if not found:
+        print(f"Nothing here tells {' or '.join(f.title for f in facts)} without the images.")
+    return int(bool(found))
+
+
 def select(options: argparse.Namespace, library: Library) -> tuple[list[Series], list[Photo], dict[str, Any]]:
     """What the options leave, and the recipe that leaves the same."""
+    from scantidy.decisions import kept, say_skipped
     from scantidy.recipe import read_recipe, write_recipe
 
     words = options.find
@@ -225,9 +275,16 @@ def select(options: argparse.Namespace, library: Library) -> tuple[list[Series],
             choice.wanted.setdefault(setting, values)
         for note in notes:
             print(f"note: {note}")
+    if options.all:
+        library.decisions.made = {}  # for this run only; what was decided stays on the disk
     choice.needs |= set(options.needs)
     series = [s for s in library.series if matches(s.search_text(), words)]
     photos = [p for p in library.photos if matches(p.search_text(), words)]
+    before_skipping = [*series, *photos]
+    if options.command not in ("check", "compare"):
+        series, photos = kept(library, series), kept(library, photos)
+        if told := say_skipped(library, before_skipping):
+            print(f"note: {told}, as you decided. --all uses everything.")
     if choice:
         series, photos = choice.pick(series, library), []
         print(f"Chosen: {plural(how_many(series, library), 'patient')}, {plural(len(series), 'series', 'series')}")

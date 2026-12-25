@@ -20,6 +20,7 @@ import numpy as np
 from scantidy import __version__
 from scantidy.clean.codes import Coder
 from scantidy.clean.volumes import pack
+from scantidy.decisions import write_skipped
 from scantidy.fields import UNKNOWN
 from scantidy.learn.cases import fold
 from scantidy.learn.split import arrange, fact_to_spread
@@ -169,6 +170,8 @@ def save_nnunet(
     write_csv(work / "cases.csv", header, rows)
 
     result.saved = len(done) * (len(used) + 1)
+    if told := write_skipped(library, series, work):
+        result.changed.append(told)
     result.changed.insert(0, f"{plural(len(done), 'case')} with {', '.join(used)}. Labels: {', '.join(known[t] for t in order)}.")
     if overlaps:
         text = "nnU-Net allows one label per voxel, so there the smaller structure counts, for example the organ and not the body"

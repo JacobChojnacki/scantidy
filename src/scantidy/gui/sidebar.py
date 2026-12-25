@@ -31,6 +31,10 @@ class Filter:
 def filters_for(library: Library) -> list[Filter]:
     """Problems first, most serious on top; then the kinds of images."""
     entries = []
+
+    def undecided(item) -> bool:
+        return not library.decisions or library.decisions.of(library, item) is None
+
     if library.series:
         entries.append(Filter("All scans", len(library.series)))
     if library.photos:
@@ -39,6 +43,8 @@ def filters_for(library: Library) -> list[Filter]:
     names, levels = {}, defaultdict(set)
     for of, items in ((SCANS, library.series), (PHOTOS, library.photos)):
         for item in items:
+            if not undecided(item):
+                continue  # somebody has looked at it
             for code in {f.code for f in item.findings}:
                 finding = next(f for f in item.findings if f.code == code)
                 counts[of, code] += 1
@@ -49,9 +55,16 @@ def filters_for(library: Library) -> list[Filter]:
     if library.unreadable:
         entries.append(Filter("Could not be read", len(library.unreadable), UNREADABLE, level=PROBLEM))
     for of, code in sorted(counts, key=lambda k: (PROBLEM not in levels[k], -counts[k])):
-        keeps = lambda item, code=code: any(f.code == code for f in item.findings)  # noqa: E731
+        keeps = lambda item, code=code: any(f.code == code for f in item.findings) and undecided(item)  # noqa: E731
         level = PROBLEM if PROBLEM in levels[of, code] else "note"
         entries.append(Filter(names[of, code], counts[of, code], of, keeps, level))
+    if library.decisions:
+        entries.append(Filter("Decided", heading=True))
+        for of, items in ((SCANS, library.series), (PHOTOS, library.photos)):
+            for text, skip in (("Skipped", True), ("Kept", False)):
+                own = lambda item, skip=skip: (d := library.decisions.of(library, item)) is not None and d.skip == skip  # noqa: E731
+                if count := sum(own(i) for i in items):
+                    entries.append(Filter(text if of == SCANS else f"{text} photos", count, of, own))
     for of, title, groups in (
         (SCANS, "Kind", Counter(s.kind for s in library.series)),
         (PHOTOS, "Year", Counter(p.year or "No date" for p in library.photos)),
@@ -82,7 +95,8 @@ class Sidebar(QListWidget):
         if item:
             self.chosen.emit(item.data(Qt.ItemDataRole.UserRole))
 
-    def show_library(self, library: Library) -> None:
+    def show_library(self, library: Library, stay: str = "") -> None:
+        """The entry called `stay` is chosen again if it is still there, and otherwise the first one."""
         self.blockSignals(True)
         self.clear()
         for entry in filters_for(library):
@@ -93,6 +107,8 @@ class Sidebar(QListWidget):
                 item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.addItem(item)
         self.setCurrentRow(0)
+        row = next((r for r in range(self.count()) if stay and self.item(r).text() == stay and self.item(r).flags()), 0)
+        self.setCurrentRow(row)
         self.blockSignals(False)
 
     def choose(self, text: str) -> None:

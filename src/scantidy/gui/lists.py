@@ -27,9 +27,32 @@ WIDEST = 190  # for long patient IDs; still longer ones are shortened in the mid
 SLICES, REMARKS = 4, 5
 
 
+def remark_of(library: Library, series: list[Series], whole: bool = False) -> str:
+    """What was decided, or else what there is to look at."""
+    made = library.decisions.of(library, series[0]) if library.decisions else None
+    if made:
+        return ("Skipped" if made.skip else "Kept") + (f": {made.because}" if made.because else "")
+    found = [f for s in series for f in s.findings]
+    return "\n".join(dict.fromkeys(f.text for f in found)) if whole else remarks(found)
+
+
+def has_problem(series: list[Series]) -> bool:
+    return any(f.level == PROBLEM for s in series for f in s.findings)
+
+
+def colour_of_row(library: Library, series: list[Series], remark: bool) -> QColor | None:
+    """Skipped rows step back; a remark that waits for a decision stands out."""
+    t = theme.current()
+    made = library.decisions.of(library, series[0]) if library.decisions else None
+    if made:
+        return QColor(t.quiet) if made.skip or remark else None
+    return QColor(t.problem if has_problem(series) else t.note) if remark and any(s.findings for s in series) else None
+
+
 class SeriesModel(QAbstractTableModel):
     def __init__(self) -> None:
         super().__init__()
+        self.library = Library("")
         self.rows: list[Series] = []
 
     def show(self, rows: list[Series]) -> None:
@@ -53,17 +76,14 @@ class SeriesModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.DisplayRole:
             return self.text(series, column)
         if role == Qt.ItemDataRole.ToolTipRole:
-            return "\n".join(f.text for f in series.findings) if column == REMARKS else self.text(series, column)
-        if role == Qt.ItemDataRole.ForegroundRole and column == REMARKS and series.findings:
-            t = theme.current()
-            return QColor(t.problem if series.findings[0].level == PROBLEM else t.note)
+            return remark_of(self.library, [series], whole=True) if column == REMARKS else self.text(series, column)
+        if role == Qt.ItemDataRole.ForegroundRole:
+            return colour_of_row(self.library, [series], column == REMARKS)
         return None
 
-    @staticmethod
-    def text(series: Series, column: int) -> str:
+    def text(self, series: Series, column: int) -> str:
         if column == REMARKS:
-            more = len(series.findings) - 1
-            return (brief(series.findings[0]) + (f", and {more} more" if more > 0 else "")) if series.findings else ""
+            return remark_of(self.library, [series])
         slices = f"{series.frames:,}" if series.get("Rows") and series.modality != "Slide" else ""
         return (series.patient or "No ID", series.date, series.kind, series.name, slices)[column]
 
@@ -71,8 +91,9 @@ class SeriesModel(QAbstractTableModel):
         def key(series: Series):
             if column == SLICES:
                 return series.frames
-            if column == REMARKS:  # most serious first
-                return tuple(-sum(f.level == level for f in series.findings) for level in (PROBLEM, "note"))
+            if column == REMARKS:  # most serious first, and what was decided at the end
+                decided = bool(self.library.decisions) and self.library.decisions.of(self.library, series) is not None
+                return decided, *(-sum(f.level == level for f in series.findings) for level in (PROBLEM, "note"))
             return self.text(series, column).casefold()
 
         self.layoutAboutToBeChanged.emit()
@@ -127,12 +148,13 @@ class SeriesTable(QTableView):
         header.setSectionResizeMode(REMARKS, QHeaderView.ResizeMode.Stretch)
         self.setAccessibleName("Scans")
 
-    def make_room(self, series: list[Series]) -> None:
+    def make_room(self, library: Library) -> None:
         """Columns for what is in the folder: wide enough for the patient IDs, and dates only if there are any."""
+        self.rows.library, series = library, library.series
         longest = max((self.fontMetrics().horizontalAdvance(p) for p in {s.patient for s in series}), default=0)
         self.setColumnWidth(PATIENT, max(WIDTHS[PATIENT], min(longest + 26, WIDEST)))
         self.setColumnHidden(DATE, not any(s.date for s in series))
-        self.setColumnHidden(REMARKS, not any(s.findings for s in series))
+        self.setColumnHidden(REMARKS, not library.decisions and not any(s.findings for s in series))
         last = SLICES if self.isColumnHidden(REMARKS) else REMARKS
         for column in (SLICES, REMARKS):
             mode = QHeaderView.ResizeMode.Stretch if column == last else QHeaderView.ResizeMode.Interactive
@@ -229,7 +251,7 @@ class PeopleModel(QAbstractTableModel):
             return "–" if not count else "✓" if count == 1 else f"{count}"
         if column < len(self.heads) - 1:
             return person.facts[column - 1 - len(self.kinds)] or "–"
-        return remarks([f for s in person.series for f in s.findings])
+        return remark_of(self.library, person.series)
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         person, column = self.rows[index.row()], index.column()
@@ -241,15 +263,13 @@ class PeopleModel(QAbstractTableModel):
                 if self.kinds[column - 1] == OTHER:
                     return ", ".join(k for k in self.rest if k in person.has) or "Nothing else"
                 return f"No {self.kinds[column - 1]}" if text == "–" else f"Show the {self.kinds[column - 1]}"
-            return "\n".join(dict.fromkeys(f.text for s in person.series for f in s.findings)) if column == len(self.heads) - 1 else text
+            return remark_of(self.library, person.series, whole=True) if column == len(self.heads) - 1 else text
         if role == Qt.ItemDataRole.TextAlignmentRole and self.is_kind(column):
             return Qt.AlignmentFlag.AlignCenter
         if role == Qt.ItemDataRole.ForegroundRole:
-            t = theme.current()
-            if text == "–":
-                return QColor(t.quiet)
-            if column == len(self.heads) - 1 and text:
-                return QColor(t.problem if any(f.level == PROBLEM for s in person.series for f in s.findings) else t.note)
+            return (
+                QColor(theme.current().quiet) if text == "–" else colour_of_row(self.library, person.series, column == len(self.heads) - 1)
+            )
         return None
 
     def sort(self, column: int, order=Qt.SortOrder.AscendingOrder) -> None:
@@ -293,10 +313,14 @@ class PeopleTable(QTableView):
             said = self.rows.facts[column - 1 - len(self.rows.kinds)].groups() if not self.rows.is_kind(column) else []
             room = max(measure.horizontalAdvance(t) for t in [head, *said[:12]])
             self.setColumnWidth(column, min(room + 26, WIDEST))
-        self.setColumnHidden(len(self.rows.heads) - 1, not any(s.findings for s in library.series))
+        self.show_remarks()
 
     def chosen(self) -> list[Series]:
         return [s for i in self.selectionModel().selectedRows() for s in self.rows.rows[i.row()].series]
+
+    def show_remarks(self) -> None:
+        library = self.rows.library
+        self.setColumnHidden(len(self.rows.heads) - 1, not library.decisions and not any(s.findings for s in library.series))
 
     def shown_series(self) -> Series | None:
         index = self.currentIndex()

@@ -32,8 +32,10 @@ from PySide6.QtWidgets import (
 from scantidy.clean.header import Options
 from scantidy.gui.basics import DropDown, MenuButton, StayingMenu, button, label
 from scantidy.gui.work import Work
+from scantidy.learn.shortcuts import Shortcut, find_shortcuts
 from scantidy.learn.split import save_split
 from scantidy.model import Library, Photo, Series, human_size, plural
+from scantidy.read.tables import main_facts
 from scantidy.save.files import Result, new_folder
 from scantidy.save.nnunet import USUAL, cases_of, save_nnunet, usual_images
 from scantidy.save.private import save_without_details
@@ -225,6 +227,19 @@ class SaveDialog(QDialog):
             both.addWidget(label("Also spread evenly", wrap=False), 1, 0)
             both.addWidget(self.spread, 1, 1)
         self.frames[SPLIT].inside.addWidget(self.how)
+        self.warned = label("", "note")
+        self.warned.setContentsMargins(26, 6, 0, 0)
+        self.warned.hide()
+        self.frames[SPLIT].inside.addWidget(self.warned)
+        self.shortcuts: list[Shortcut] = []
+        self.watching: Work | None = None
+        if SPLIT in self.offered and self.library.facts and self.library.series:
+            main = main_facts(self.library)
+            facts = [*main, *(f for f in self.library.facts if f.spreads and f not in main)][:40]
+            self.watching = Work(find_shortcuts, self.library, self.library.series, facts)
+            self.watching.done.connect(self.warn)
+            self.watching.start()
+        self.spread.currentIndexChanged.connect(lambda *_: self.warn(self.shortcuts))
         if self.split:  # an opened recipe says how
             folds, shares = self.split.get("folds", 0), self.split.get("shares", (70, 15, 15))
             how = f"{folds} rounds" if folds else " / ".join(f"{share:g} %" for share in shares)
@@ -271,6 +286,9 @@ class SaveDialog(QDialog):
         self.how.setVisible(kind == SPLIT or (kind == NNUNET and self.spread.count() > 1))
         for part in (self.once_or_rounds, self.rounds):
             part.setVisible(kind == SPLIT)
+        if kind in (SPLIT, NNUNET):
+            self.frames[kind].inside.addWidget(self.warned)
+        self.warned.setVisible(kind in (SPLIT, NNUNET) and bool(self.warned.text()))
         self.kinds_used.setVisible(kind == NNUNET and bool(self.images.menu().actions()))
         for widget in (self.research, self.research_text):
             widget.setVisible(bool(series) and kind == PRIVATE)
@@ -279,6 +297,22 @@ class SaveDialog(QDialog):
         self.go.setText(KINDS[kind].action)
         self.go.setEnabled(bool(self.used_images()) if kind == NNUNET else bool(series or (photos and kind != VOLUMES)))
         QTimer.singleShot(0, self.fit)
+
+    def warn(self, found: list[Shortcut]) -> None:
+        """What a model could learn instead of the disease: about the chosen column, or else about the main ones."""
+        self.shortcuts = found
+        main = [self.spread.currentData()] if self.spread.currentData() else [f.title for f in main_facts(self.library)]
+        told = [s for s in found if s.fact in main]
+        self.warned.setText(f"Careful: {told[0].text()}" if told else "")
+        if hasattr(self, "go"):
+            self.refresh()
+
+    def done(self, result: int) -> None:
+        if self.watching and self.watching.isRunning():
+            self.watching.done.disconnect()
+            self.watching.end()
+            self.watching.wait(5000)
+        super().done(result)
 
     def used_images(self) -> list[str]:
         return [a.data() for a in self.images.menu().actions() if a.isChecked()]

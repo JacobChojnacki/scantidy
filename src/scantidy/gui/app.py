@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLineEdit,
     QMainWindow,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QSplitter,
@@ -25,24 +26,28 @@ from PySide6.QtWidgets import (
     QWidget,
 )  # fmt: skip
 
-from scantidy.check.library import verdict
+from scantidy.check.library import brief, verdict
+from scantidy.decisions import PATIENT, all_files, kept, say_skipped
 from scantidy.drives import removable_drives
 from scantidy.gui import theme
 from scantidy.gui.basics import button, empty, label
 from scantidy.gui.compare import CompareDialog
 from scantidy.gui.details import Details
 from scantidy.gui.lists import PeopleTable, PhotoList, SeriesTable
+from scantidy.gui.overview import Grid, Overview
 from scantidy.gui.save import COPIES, TRAINING, SaveDialog, Scope
 from scantidy.gui.settings import SettingsRow
 from scantidy.gui.sidebar import PHOTOS, UNREADABLE, Filter, Sidebar
 from scantidy.gui.work import Work
-from scantidy.learn.odd import can_look, check_images
-from scantidy.model import Finding, Library, Photo, Series, matches, plural
+from scantidy.learn.odd import can_look_closer, look_closer
+from scantidy.model import PROBLEM, Finding, Library, Photo, Series, matches, plural
 from scantidy.people import is_dataset
 from scantidy.read.cache import Cache
 from scantidy.recipe import write_recipe
 from scantidy.scan import scan
 from scantidy.settings import SETTINGS, Choice
+
+PEOPLE, SCANS_, PICTURES = "Patients", "Scans", "Pictures"
 
 
 class Start(QWidget):
@@ -116,10 +121,20 @@ class Start(QWidget):
             self.places.addWidget(forget, 0, Qt.AlignmentFlag.AlignHCenter)
 
     def forget(self) -> None:
+        decided = all_files()
+        if decided and not self.sure(len(decided)):
+            return
         for path in recent_folders():
             Cache(path).forget()
+        for file in decided:
+            file.unlink(missing_ok=True)
         QSettings().setValue("recent", [])
         self.refresh()
+
+    def sure(self, count: int) -> bool:
+        """Decisions are work that nobody can read from the folder again."""
+        text = f"This also deletes what you decided to keep or skip in {plural(count, 'folder')}. It cannot be brought back."
+        return QMessageBox.question(self, "Forget these folders", text) == QMessageBox.StandardButton.Yes
 
     def choose(self) -> None:
         if path := QFileDialog.getExistingDirectory(self, "Choose a folder with scans or photos"):
@@ -187,7 +202,8 @@ class Found(QWidget):
         self.verdict = label("", "quiet", wrap=False)
         self.closer = button("Look at the images too", "link", self.look_closer)
         self.closer.setToolTip(
-            "Finds sequences with swapped names, and images that are cut off, turned or damaged. Takes about a second for 100 scans."
+            "Finds sequences with swapped names, images that are cut off, turned or damaged, and segmentations in the wrong place. "
+            "Takes a few seconds for 100 scans."
         )
         self.looking: Work | None = None
         self.sidebar = Sidebar()
@@ -203,20 +219,22 @@ class Found(QWidget):
         self.details = Details()
         self.details.enlarged.connect(self.enlarge)
         self.settings.said.connect(self.search.setText)
+        self.settings.skipped.connect(self.refresh_decisions)
         self.scans, self.people, self.photos = SeriesTable(), PeopleTable(), PhotoList()
-        self.by_people = False
-        self.tabs = [button("Patients", "tab", lambda: self.show_people(True)), button("Scans", "tab", lambda: self.show_people(False))]
-        for tab in self.tabs:
+        self.overview = Overview()
+        self.mode = SCANS_
+        self.tabs = {m: button(m, "tab", lambda m=m: self.show_as(m)) for m in (PEOPLE, SCANS_, PICTURES)}
+        for tab in self.tabs.values():
             tab.setCheckable(True)
         self.people.selectionModel().currentChanged.connect(self.show_details)
-        for view in (self.scans, self.people, self.photos):
+        for view in (self.scans, self.people, self.overview.grid, self.photos):
             view.selectionModel().selectionChanged.connect(self.show_details)
             view.activated.connect(lambda *_: self.details.enlarge.setChecked(True))
         self.empty = label("", "quiet")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.unreadable = QTextEdit(readOnly=True)
         self.lists = QStackedWidget()
-        for page in (self.scans, self.people, self.photos, self.empty, self.unreadable):
+        for page in (self.scans, self.people, self.overview, self.photos, self.empty, self.unreadable):
             self.lists.addWidget(page)
 
         middle = QWidget()
@@ -225,9 +243,11 @@ class Found(QWidget):
         column.setSpacing(8)
         first = QHBoxLayout()
         first.setSpacing(0)
-        for tab in self.tabs:
+        for tab in self.tabs.values():
             first.addWidget(tab)
         first.addWidget(self.search, 1)
+        first.addSpacing(8)
+        first.addWidget(self.settings.add)
         column.addLayout(first)
         column.addWidget(self.settings)
         column.addWidget(self.lists, 1)
@@ -264,6 +284,9 @@ class Found(QWidget):
         layout.addWidget(self.split, 1)
         for key, action in (("Ctrl+F", self.search.setFocus), ("Ctrl+S", self.save.click), ("Escape", self.leave)):
             QShortcut(QKeySequence(key), self, action)
+        self.details.decide.decided.connect(self.decide)
+        for key, skip in (("K", False), ("X", True)):
+            QShortcut(QKeySequence(key), self, lambda skip=skip: self.decide_and_go_on(skip))
 
     def show_library(self, library: Library) -> None:
         self.stop_looking()
@@ -285,16 +308,17 @@ class Found(QWidget):
         self.save.setEnabled(bool(library.series or library.photos))
         self.train.setEnabled(bool(library.series or library.photos))
         self.verdict.setText(verdict(library))
-        self.closer.setVisible(can_look(library))
+        self.closer.setVisible(can_look_closer(library))
         self.leave()
         self.search.blockSignals(True)
         self.search.clear()
         self.search.blockSignals(False)
         self.settings.show_library(library)
         self.details.library = library
-        self.scans.make_room(library.series)
+        self.scans.make_room(library)
         self.people.show_library(library)
-        self.by_people = is_dataset(library)
+        self.overview.show_library(library)
+        self.mode = PEOPLE if is_dataset(library) else SCANS_
         self.other.setEnabled(bool(library.series or library.photos))
         self.sidebar.show_library(library)
         self.sidebar.setVisible(bool(library.series or library.photos or library.unreadable))
@@ -304,13 +328,15 @@ class Found(QWidget):
     # ---- the list
 
     @property
-    def view(self) -> SeriesTable | PeopleTable | PhotoList:
+    def view(self) -> SeriesTable | PeopleTable | Grid | PhotoList:
         if self.filter and self.filter.of == PHOTOS:
             return self.photos
-        return self.people if self.by_people else self.scans
+        if self.mode == PICTURES:
+            return self.overview.grid
+        return self.people if self.mode == PEOPLE else self.scans
 
-    def show_people(self, on: bool) -> None:
-        self.by_people = on
+    def show_as(self, mode: str) -> None:
+        self.mode = mode
         self.update_list()
 
     def items(self) -> list:
@@ -322,11 +348,12 @@ class Found(QWidget):
         self.search.setPlaceholderText("Search, e.g. canon may 2024" if photos else "Search, e.g. MR brain 2024")
         self.update_list()
 
-    def update_list(self) -> None:
+    def update_list(self, row: int = 0, column: int = 0) -> None:
         if self.filter and self.filter.of == UNREADABLE:
             self.search.setEnabled(False)
             self.settings.hide()
-            for tab in self.tabs:
+            self.settings.add.hide()
+            for tab in self.tabs.values():
                 tab.hide()
             self.lists.setCurrentWidget(self.unreadable)
             self.details.show_nothing("")
@@ -334,25 +361,36 @@ class Found(QWidget):
         self.search.setEnabled(True)
         query, view = self.search.text(), self.view
         scans = view is not self.photos
-        for tab, on in zip(self.tabs, (self.by_people, not self.by_people)):
-            tab.setVisible(scans)
-            tab.setChecked(on)
+        for mode, tab in self.tabs.items():
+            tab.setVisible(scans and (mode != PICTURES or self.overview.kinds.count() > 0))
+            tab.setChecked(mode == self.mode)
         rows = [i for i in self.items() if (not self.filter or self.filter.keeps(i)) and matches(self.texts[id(i)], query)]
         if scans:
             rows = self.settings.pick(rows)
             self.settings.words = query.strip()
-            self.settings.count(rows, searched=bool(query.strip()))
+            self.settings.count(rows, searched=bool(query.strip()) or bool(self.library.decisions))
         self.shown = rows
-        self.settings.setVisible(scans)
+        self.settings.setVisible(
+            scans
+            and (
+                bool(self.settings.choice)
+                or bool(query.strip())
+                or bool(self.library.decisions)
+                or self.settings.told.isVisibleTo(self.settings)
+            )
+        )
+        self.settings.add.setVisible(scans)
         view.rows.show(rows)
         if isinstance(view, (SeriesTable, PeopleTable)) and view.horizontalHeader().sortIndicatorSection() >= 0:
             view.rows.sort(view.horizontalHeader().sortIndicatorSection(), view.horizontalHeader().sortIndicatorOrder())
-        if rows:
-            self.lists.setCurrentWidget(view)
-            view.setCurrentIndex(view.rows.index(0, 0))
+        if view.rows.rows:
+            self.lists.setCurrentWidget(self.overview if view is self.overview.grid else view)
+            view.setCurrentIndex(view.rows.index(min(row, len(view.rows.rows) - 1), column))
             return
         self.empty.setText(
-            "Nothing matches. Use fewer words, or clear the search and the choices above."
+            f"These patients have no {self.overview.grid.rows.kind} that can be shown."
+            if rows
+            else "Nothing matches. Use fewer words, or clear the search and the choices above."
             if self.items()
             else "There are no scans or photos in this folder.\nChoose another one with “Other folder”."
         )
@@ -364,11 +402,62 @@ class Found(QWidget):
         if isinstance(view, PeopleTable):
             if series := view.shown_series():
                 self.details.show_series(series)
+                self.show_decision()
             return
         index = view.currentIndex()
         if index.isValid() and index.row() < len(view.rows.rows):
             item = view.rows.rows[index.row()]
             self.details.show_photo(item) if isinstance(item, Photo) else self.details.show_series(item)
+            self.show_decision()
+
+    # ---- keep or skip
+
+    def show_decision(self) -> None:
+        """What was decided about the item in the picture, or what a decision would be about."""
+        item, decisions = self.details.item, self.library.decisions
+        self.details.decide.setVisible(item is not None and decisions is not None)
+        if item is None or decisions is None:
+            return
+        made = decisions.of(self.library, item)
+        what, name = (made.what, made.id) if made else decisions.subject(self.library, item, self.mode != SCANS_)
+        same = [i for i in self.items() if self.library.person(i) == name] if what == PATIENT else [item]
+        found = sorted((f for i in same for f in i.findings), key=lambda f: f.level != PROBLEM)
+        self.details.decide.show_decision(made, what, brief(found[0]) if found else "")
+
+    def decide(self, skip: bool | None, because: str, go_on: bool = False) -> None:
+        """About the item in the picture, or about all rows if several are selected."""
+        item, decisions, view = self.details.item, self.library.decisions, self.view
+        if item is None or decisions is None:
+            return
+        row, column = view.currentIndex().row(), view.currentIndex().column()
+        several = len({i.row() for i in view.selectionModel().selectedIndexes()}) > 1
+        subjects = {}
+        for one in view.chosen() if several else [item]:
+            made = decisions.of(self.library, one)
+            what = (made.what, made.id) if made else decisions.subject(self.library, one, self.mode != SCANS_)
+            subjects[what[0], what[1].casefold()] = what
+        for subject in subjects.values():
+            decisions.decide(subject, skip, because)
+        if not self.refresh_decisions():
+            self.show_filter(self.filter)  # the last one of its kind was decided
+            return
+        listed = {id(i) for i in self.items() if not self.filter or self.filter.keeps(i)}
+        self.update_list(row + (go_on and id(item) in listed), column)
+
+    def refresh_decisions(self) -> bool:
+        """Everything around the list. False if what the list showed is not in the sidebar any more."""
+        self.verdict.setText(verdict(self.library))
+        self.people.show_remarks()
+        self.scans.make_room(self.library)
+        before = self.filter.text if self.filter else ""
+        self.sidebar.show_library(self.library, stay=before)
+        chosen = self.sidebar.currentItem()
+        self.filter = chosen.data(Qt.ItemDataRole.UserRole) if chosen else None
+        return self.filter is None or self.filter.text == before
+
+    def decide_and_go_on(self, skip: bool) -> None:
+        if self.details.item is not None and self.lists.currentWidget() is not self.unreadable:
+            self.decide(skip, self.details.decide.reason if skip else "", go_on=True)
 
     # ---- the picture in the whole window
 
@@ -390,13 +479,17 @@ class Found(QWidget):
         rows = len({i.row() for i in self.view.selectionModel().selectedIndexes()})  # the first row is always selected, which means nothing
         photos = self.view is self.photos
         what = ("photo", "photos") if photos else ("series", "series")
-        both = [plural(len(library.series), "series", "series")] if library.series else []
-        both += [plural(len(library.photos), "photo")] if library.photos else []
-        found: list[Scope] = [(f"Everything: {' and '.join(both)}", library.series, library.photos)]
+        all_series, all_photos = kept(library, library.series), kept(library, library.photos)  # what was skipped is never saved
+        both = [plural(len(all_series), "series", "series")] if library.series else []
+        both += [plural(len(all_photos), "photo")] if library.photos else []
+        left = say_skipped(library, library.items)
+        after = f" ({left})" if left else ""
+        found: list[Scope] = [(f"Everything: {' and '.join(both)}{after}", all_series, all_photos)]
         parts = [("What the list shows", shown)] if shown and len(shown) < len(self.items()) else []
         if rows > 1 and len(chosen) < len(shown):
             parts.append(("Selected", chosen))
-        for name, items in parts:
+        for name, everything in parts:
+            items = kept(library, everything)
             found.append((f"{name}: {plural(len(items), *what)}", [] if photos else items, items if photos else []))
         return found
 
@@ -426,7 +519,7 @@ class Found(QWidget):
         if self.looking and self.looking.isRunning():
             self.looking.end()
             return
-        self.looking = Work(check_images, self.library)
+        self.looking = Work(look_closer, self.library)
         self.looking.progress.connect(lambda done, total: self.closer.setText(f"Looking at {done:,} of {total:,}. Stop"))
         self.looking.done.connect(self.show_odd)
         self.looking.failed.connect(self.verdict.setText)
@@ -443,7 +536,7 @@ class Found(QWidget):
         self.texts |= {id(s): text_of(s, self.library) for s, _ in found}
         said = f"{plural(len(found), 'image looks', 'images look')} odd" if found else "Nothing odd in the images"
         self.verdict.setText(f"{verdict(self.library)} {said}.")
-        self.scans.make_room(self.library.series)
+        self.scans.make_room(self.library)
         self.people.show_library(self.library)
         self.sidebar.show_library(self.library)
         first = self.sidebar.currentItem()
@@ -514,6 +607,7 @@ class Window(QMainWindow):
         self.found.stop_looking()
         self.found.details.close_loaders()
         self.found.photos.rows.thumbnails.close()
+        self.found.overview.grid.rows.pictures.close()
 
 
 def recent_folders() -> list[str]:

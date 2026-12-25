@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QCheckBox, QFileDialog, QHBoxLayout, QLayout, QLayoutItem, QMenu, QPushButton, QVBoxLayout, QWidget
 
+from scantidy.decisions import say_skipped
 from scantidy.fields import Fact, Field
 from scantidy.gui.basics import MenuButton, StayingMenu, button, label
 from scantidy.gui.more import MoreFields
@@ -20,9 +22,10 @@ from scantidy.settings import SETTINGS, Choice, Setting, how_many, values_in
 
 
 class SettingsRow(QWidget):
-    """One button per setting that differs in this folder. Settings that are the same everywhere choose nothing."""
+    """One menu with everything that differs in this folder, and a button for each thing that is chosen."""
 
     changed = Signal()
+    skipped = Signal()  # an opened recipe skips somebody
     said = Signal(str)  # the words a recipe searches for
 
     def __init__(self) -> None:
@@ -31,13 +34,18 @@ class SettingsRow(QWidget):
         self.words = ""  # what is typed in the search box; part of a recipe
         self.choice = Choice()
         self.names: dict[Setting, dict[str, str]] = {}
-        above = QWidget()
-        self.line = Flow(above)
+        self.above = QWidget()
+        self.line = Flow(self.above)
         self.split: dict[str, Any] = {}  # how to split, if a recipe says so
         self.needs = MenuButton("Must have")
         self.needs.setToolTip("Only patients who have all of these images")
         self.needs.setMenu(StayingMenu(self.needs))
         self.needs.menu().aboutToShow.connect(self.fill_needs)
+        self.add = MenuButton("Filter")  # its place is beside the search
+        self.add.setProperty("role", "")
+        self.add.setToolTip("Only some patients: by their images, the scanner, a table in the folder, or an earlier choice")
+        self.add.setMenu(QMenu(self.add))
+        self.add.menu().aboutToShow.connect(self.offer)
         self.line.addWidget(self.needs)
         self.buttons: dict[Setting, QPushButton] = {}
         for setting in SETTINGS:
@@ -49,16 +57,6 @@ class SettingsRow(QWidget):
             self.line.addWidget(made)
         self.facts: list[Fact] = []
         self.others: list[QPushButton] = []
-        self.more = button("More fields", "filter", self.open_more)
-        self.more.setToolTip("Any field of the DICOM files, and what tables in the folder say about the patients")
-        self.line.addWidget(self.more)
-        self.recipe = MenuButton("Recipe")
-        self.recipe.setToolTip("Keep this choice as a small file, and make the same choice again later or in another folder")
-        kept = QMenu(self.recipe)
-        self.keep = kept.addAction("Save this choice", self.save_recipe)
-        kept.addAction("Open a recipe", self.open_recipe)
-        self.recipe.setMenu(kept)
-        self.line.addWidget(self.recipe)
         self.told = label("", "note")
         self.told.hide()
         self.whole = QCheckBox("Everything of these patients")
@@ -77,7 +75,7 @@ class SettingsRow(QWidget):
         both = QVBoxLayout(self)
         both.setContentsMargins(0, 0, 0, 0)
         both.setSpacing(4)
-        both.addWidget(above)
+        both.addWidget(self.above)
         both.addWidget(self.below)
         both.addWidget(self.told)
 
@@ -96,9 +94,30 @@ class SettingsRow(QWidget):
             if values and not everywhere:
                 self.names[setting] = {name.casefold(): name for name, _ in values}
         self.facts = main_facts(library)
-        self.more.setVisible(bool(library.series))
-        self.recipe.setVisible(bool(library.series))
+        self.add.setVisible(bool(library.series))
         self.refresh()
+
+    def offer(self) -> None:
+        """Everything one can choose by, in one menu. What is chosen gets a button of its own beside it."""
+        menu = self.add.menu()
+        menu.clear()
+        if len(holdings(self.library).columns) > 1:
+            menu.addMenu(self.needs.menu()).setText("Must have")
+        for setting in self.names:
+            menu.addMenu(self.buttons[setting].menu()).setText(setting.title)
+        if self.facts:
+            menu.addSeparator()
+            for fact in self.facts:
+                menu.addAction(fact.title.replace("&", "&&"), partial(self.choose_fact, fact))
+        menu.addSeparator()
+        menu.addAction("Any other field", lambda: self.open_more())
+        menu.addSeparator()
+        menu.addAction("Open a recipe", self.open_recipe)
+        menu.addAction("Save this choice as a recipe", self.save_recipe).setEnabled(bool(self.choice))
+
+    def choose_fact(self, fact: Fact) -> None:
+        before = next((f for f in self.choice.fields if f.tag == fact.tag), None)
+        self.open_more(before) if before else self.open_more(start=fact.fresh())
 
     def fill(self, setting: Setting) -> None:
         """The values, with the number of patients who are left with everything else that is chosen."""
@@ -156,6 +175,8 @@ class SettingsRow(QWidget):
             self.told.setText(str(error))
             self.told.show()
             return
+        self.library.decisions.save()  # also what the recipe skips
+        self.skipped.emit()
         self.choice, self.split = choice, dict(recipe.get("split") or {})
         self.whole.blockSignals(True)
         self.whole.setChecked(choice.whole)
@@ -203,30 +224,22 @@ class SettingsRow(QWidget):
         needs = sorted(self.choice.needs, key=str.casefold)
         more = f" +{len(needs) - 2}" if len(needs) > 2 else ""
         self.needs.setText(f"Must have: {', '.join(needs[:2])}{more}" if needs else "Must have")
-        self.needs.setVisible(len(holdings(self.library).columns) > 1)
-        self.mark(self.needs, bool(needs))
-        self.keep.setEnabled(bool(self.choice))
+        self.needs.setVisible(bool(needs))
+        self.mark(self.needs, True)
         for setting, made in self.buttons.items():
             chosen = [name for value, name in self.names.get(setting, {}).items() if value in self.choice.wanted.get(setting, ())]
             more = f" +{len(chosen) - 1}" if len(chosen) > 1 else ""
             made.setText(f"{setting.title}: {chosen[0]}{more}" if chosen else setting.title)
-            made.setVisible(setting in self.names)
-            self.mark(made, bool(chosen))
+            made.setVisible(bool(chosen))
+            self.mark(made, True)
         for made in self.others:
             self.line.removeWidget(made)
             made.hide()
             made.deleteLater()
         self.others = []
-        taken = {f.tag for f in self.choice.fields}
-        for fact in self.facts:
-            if fact.tag not in taken:
-                self.add_button(fact.title, lambda f=fact: self.open_more(start=f.fresh()))
-        for last in (self.more, self.recipe):
-            self.line.removeWidget(last)
-            self.line.addWidget(last)
         for wanted in self.choice.fields:
             self.add_button(f"{wanted.title}: {wanted.wanted()}", lambda f=wanted: self.open_more(f)).setProperty("on", True)
-        for part in (self.below, self.whole, self.clear):
+        for part in (self.above, self.below, self.whole, self.clear):
             part.setVisible(bool(self.choice))
 
     @staticmethod
@@ -245,7 +258,11 @@ class SettingsRow(QWidget):
 
     def count(self, rows: list[Series], searched: bool) -> None:
         """How much is left, as soon as something is chosen or searched for."""
-        self.counted.setText(f"{plural(how_many(rows, self.library), 'patient')}, {plural(len(rows), 'series', 'series')}")
+        skipped = say_skipped(self.library, rows)
+        self.counted.setText(
+            f"{plural(how_many(rows, self.library), 'patient')}, {plural(len(rows), 'series', 'series')}"
+            + (f", {skipped}" if skipped else "")
+        )
         self.below.setVisible(searched or bool(self.choice))
 
     def pick(self, series: list[Series]) -> list[Series]:

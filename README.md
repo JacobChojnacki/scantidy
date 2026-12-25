@@ -2,13 +2,14 @@
 
 **Tidy up a folder of medical scans.** Drop it in, see what is there and what is wrong, and save a clean copy.
 
-![The window: problems on the left, all scans in the middle, the picture on the right](docs/scans.png)
+![The window: what to look at on the left, all patients in the middle, the picture on the right](docs/scans.png)
 
 Your files are never changed, and nothing leaves your computer.
 
 ## Start
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then:
+If there is an app for Mac or Windows under [Releases](https://github.com/JacobChojnacki/scantidy/releases), download it and open it. Otherwise,
+and on Linux, install [uv](https://docs.astral.sh/uv/getting-started/installation/), then:
 
 ```
 git clone https://github.com/JacobChojnacki/scantidy
@@ -24,17 +25,25 @@ The first start takes a little longer, because uv fetches everything that is nee
 photos. Turn the mouse wheel to move through the slices. Marked structures are drawn on the scan, with their volume in ml.
 
 **2. See what is wrong.** One click shows all scans with missing slices, masks without a scan, the same images twice, or one patient
-number used for two people.
+number used for two people. *Look at the images too* finds more: sequences with swapped names, heads that are cut off, tumours marked on the
+wrong side.
 
-**3. Find the patients you need.** By manufacturer, tube voltage, kernel, or any other DICOM field, such as an echo time from 80 to 120.
+**3. Decide.** Press `X` to skip a patient, or `K` to keep it, and go on with the next one. Whoever is skipped is left out of everything you
+save, and a list says who and why. That is the table a paper needs. Your files stay where they are.
+
+**4. See all patients at once.** *Pictures* shows one small picture per patient. The odd one catches the eye.
+
+![Small pictures of all patients with their contours; one is skipped](docs/pictures.png)
+
+**5. Find the patients you need.** *Filter* chooses by manufacturer, tube voltage, kernel, or any other DICOM field, such as an echo time from 80 to 120.
 If a CSV table with patient data lies in the folder, its columns work too: IDH status, age, diagnosis.
 
-**4. See who has everything.** One row per patient, one column per kind of image. *Must have* leaves only the patients who have, for
-example, a CT and a radiation dose. *Recipe* keeps your choice as a small file, so that you can make the same one again.
+**6. See who has everything.** One row per patient, one column per kind of image. *Must have* leaves only the patients who have, for
+example, a CT and a radiation dose. A *recipe* keeps your choice as a small file, so that you can make the same one again.
 
-![A table of patients with ticks for CT, plan, dose and contours, and only those who have a CT and a dose](docs/filter.png)
+![Only patients who have a CT and a dose, and one that is skipped with the reason beside it](docs/filter.png)
 
-**5. Save what you need.** The whole folder, or only what the list shows.
+**7. Save what you need.** The whole folder, or only what the list shows.
 
 | Save a copy | |
 | --- | --- |
@@ -48,7 +57,10 @@ example, a CT and a radiation dose. *Recipe* keeps your choice as a small file, 
 | **Volumes for research** | One NIfTI file per scan, masks on the same grid, and age or diagnosis from your table if you want |
 | **Folder for nnU-Net** | Images, segmentations, `dataset.json` and 5 rounds, ready to plan and train |
 
-**6. Compare two folders.** Are patients of your training set also in the test set? Also when the same image has another name, size or
+**8. Know what a model could cheat with.** If nearly all patients with a mutation come from one hospital, a model learns the hospital and not
+the disease. scantidy counts that and warns you before the split.
+
+**9. Compare two folders.** Are patients of your training set also in the test set? Also when the same image has another name, size or
 patient number.
 
 ## Good to know

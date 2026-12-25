@@ -298,7 +298,7 @@ def test_any_field_can_be_chosen_changed_and_removed(opened, make_scan):
     def dialog():
         return row.findChildren(MoreFields)[-1]
 
-    row.more.click()
+    row.open_more()
     asked = dialog()
     wait(lambda: asked.pages.currentIndex() == 1)
     asked.search.setText("0018,1314")
@@ -337,15 +337,16 @@ def test_columns_of_a_table_get_buttons_and_can_be_spread(opened, make_scan):
     opened.open_folder(str(make_scan.folder))
     wait(lambda: opened.pages.currentWidget() is opened.found and len(opened.found.library.series) == 8)
     row = opened.found.settings
-    assert [b.text() for b in row.others] == ["IDH", "age"]
-    row.others[0].click()
+    assert not row.others
+    row.offer()
+    next(a for a in row.add.menu().actions() if a.text() == "IDH").trigger()
     asked = row.findChildren(MoreFields)[-1]
     assert asked.pages.currentIndex() == 2 and not asked.back.isVisible()
     assert [asked.list.item(i).text() for i in range(3)] == ["mutant   (4 patients)", "wildtype   (2 patients)", "Not stored   (1 patient)"]
     asked.list.item(1).setCheckState(Qt.CheckState.Checked)
     asked.show_them.click()
     assert sorted(s.patient for s in opened.found.shown) == ["Q0", "Q3"]
-    assert [b.text() for b in row.others] == ["age", "IDH: wildtype"]
+    assert [b.text() for b in row.others] == ["IDH: wildtype"]
     dialog = SaveDialog(opened.found.library, opened.found.scopes(), opened, offered=TRAINING)
     dialog.show()
     dialog.kinds.button(SPLIT).setChecked(True)
@@ -362,7 +363,7 @@ def test_a_folder_that_says_nothing_explains_why(window, tmp_path):
     (tmp_path / "n" / "sub-1_t1.nii").write_bytes(make_nifti(np.ones((12, 12, 6), np.int16), np.eye(4)))
     window.open_folder(str(tmp_path / "n"))
     wait(lambda: window.pages.currentWidget() is window.found)
-    window.found.settings.more.click()
+    window.found.settings.open_more()
     asked = window.found.settings.findChildren(MoreFields)[-1]
     wait(lambda: asked.pages.currentIndex() == 1)
     assert asked.nothing.isVisible() and "NIfTI" in asked.nothing.text() and not asked.table.isVisible()
@@ -462,9 +463,9 @@ def test_patients_are_rows_and_gaps_are_seen(people):
     assert shown[0] == ["Q0", "✓", "✓", "no"] and shown[5] == ["Q5", "✓", "–", "yes"]
     table.setCurrentIndex(table.rows.index(1, 2))
     assert people.details.item.patient == "Q1" and people.details.item.modality == "MR"  # a click on a tick shows that image
-    people.tabs[1].click()
+    people.tabs["Scans"].click()
     assert people.lists.currentWidget() is people.scans and len(people.scans.rows.rows) == 11
-    people.tabs[0].click()
+    people.tabs["Patients"].click()
     assert people.lists.currentWidget() is table
 
 
@@ -484,7 +485,7 @@ def test_only_patients_with_everything_and_the_same_again_from_a_recipe(people, 
     row = people.settings
     row.fill_needs()
     offered = {a.text().split("\t")[0]: a for a in row.needs.menu().actions()}
-    assert offered["MR head"].text() == "MR head\t5" and not row.keep.isEnabled()
+    assert offered["MR head"].text() == "MR head\t5"
     offered["MR head"].trigger()
     assert row.needs.text() == "Must have: MR head" and len(people.people.rows.rows) == 5 and len(people.shown) == 10
     save_recipe(row.as_recipe(), tmp_path / "r.json")
@@ -528,7 +529,7 @@ def test_two_windows_for_saving(people):
 def test_fields_come_in_groups(people):
     from scantidy.gui.more import MoreFields
 
-    people.settings.more.click()
+    people.settings.open_more()
     asked = people.settings.findChildren(MoreFields)[-1]
     wait(lambda: asked.pages.currentIndex() == 1)
     names = [asked.groups.item(i).text() for i in range(asked.groups.count())]
@@ -561,3 +562,94 @@ def test_the_images_can_be_checked_too(window, tmp_path):
     assert "2 images look odd" in found.verdict.text() and not found.people.isColumnHidden(len(found.people.rows.heads) - 1)
     found.sidebar.choose("Names may be swapped")
     assert [p.name for p in found.people.rows.rows] == ["case_004"]
+
+
+# ---- keep and skip, and the small pictures
+
+
+def test_keep_and_skip_with_the_keyboard(people, window):
+    window.activateWindow()
+    people.decide_and_go_on(True)
+    assert people.library.decisions.skipped[0].id == "Q0" and people.people.currentIndex().row() == 1
+    people.decide_and_go_on(False)
+    assert people.people.currentIndex().row() == 2 and people.verdict.text()
+    table = people.people.rows
+    assert [table.text(p, 4) for p in table.rows[:3]][:2] == ["Skipped", "Kept"]
+    assert people.settings.counted.text() == "6 patients, 11 series, 1 patient skipped"
+    name, series, _ = people.scopes()[0]
+    assert name == "Everything: 9 series (1 patient skipped)" and not any(s.patient == "Q0" for s in series)
+    assert "Skipped" in [people.sidebar.item(i).text() for i in range(people.sidebar.count())]
+
+
+def test_a_reason_can_be_written_and_the_decision_taken_back(people):
+    decide = people.details.decide
+    assert decide.about.text() == "this patient" and not decide.why.isVisible()
+    decide.skip.click()
+    assert decide.why.isVisible() and people.people.currentIndex().row() == 0
+    decide.why.setText("moved a lot")
+    decide.why.editingFinished.emit()
+    assert people.library.decisions.skipped[0].because == "moved a lot"
+    decide.skip.click()
+    assert not people.library.decisions
+
+
+def test_in_the_list_of_scans_one_scan_is_skipped(people):
+    people.tabs["Scans"].click()
+    assert people.details.decide.about.text() == "this scan"
+    people.details.decide.skip.click()
+    assert people.scopes()[0][0] == "Everything: 10 series (1 scan skipped)"
+
+
+def test_the_list_of_problems_gets_shorter(opened):
+    found = opened.found
+    found.sidebar.choose("Slices missing")
+    found.decide_and_go_on(False)
+    names = [found.sidebar.item(i).text() for i in range(found.sidebar.count())]
+    assert "Slices missing" not in names and "Kept" in names and found.filter.text == "All scans"
+
+
+def test_small_pictures(people):
+    people.tabs["Pictures"].click()
+    grid = people.overview.grid
+    assert [people.overview.kinds.itemText(i) for i in range(2)] == ["CT head", "MR head"] and len(grid.rows.rows) == 6
+    grid.grab()
+    wait(lambda: len(grid.rows.pixmaps) == 6 and all(grid.rows.pixmaps.values()))
+    grid.setCurrentIndex(grid.rows.index(2))
+    assert people.details.item.patient == "Q2"
+    people.overview.kinds.setCurrentText("MR head")
+    assert len(grid.rows.rows) == 5 and people.details.item.modality == "MR"
+    people.decide_and_go_on(True)
+    assert people.library.decisions.skipped[0].id == "Q0" and grid.currentIndex().row() == 1
+    grid.grab()
+
+
+def test_everything_to_filter_by_is_in_one_menu(people):
+    people.settings.offer()
+    texts = [a.text() for a in people.settings.add.menu().actions() if a.text()]
+    assert texts[0] == "Must have" and "IDH" in texts and texts[-2:] == ["Open a recipe", "Save this choice as a recipe"]
+    assert not people.settings.isVisible()  # nothing chosen: no second row
+
+
+def test_a_warning_before_the_split(window, make_scan):
+    for i in range(30):
+        make_scan(f"{i}", series=f"1.{i}", StudyInstanceUID=f"7.{i}", PatientID=f"Q{i:02d}", KVP=80 if i % 2 else 120)
+    (make_scan.folder / "who.csv").write_text("patient,IDH\n" + "".join(f"Q{i:02d},{'yes' if i % 2 else 'no'}\n" for i in range(30)))
+    window.open_folder(str(make_scan.folder))
+    wait(lambda: window.pages.currentWidget() is window.found)
+    dialog = SaveDialog(window.found.library, window.found.scopes(), window, offered=TRAINING)
+    dialog.show()
+    wait(lambda: dialog.warned.isVisible())
+    assert "Tube voltage alone tells IDH right in 100 of 100" in dialog.warned.text()
+    dialog.reject()
+
+
+def test_forgetting_folders_asks_before_it_deletes_decisions(people, window, monkeypatch):
+    from scantidy.decisions import all_files
+
+    people.decide_and_go_on(True)
+    monkeypatch.setattr(window.start, "sure", lambda count: False)
+    window.start.forget()
+    assert all_files()
+    monkeypatch.setattr(window.start, "sure", lambda count: count == 1)
+    window.start.forget()
+    assert not all_files()

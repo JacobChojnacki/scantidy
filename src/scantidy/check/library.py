@@ -24,6 +24,7 @@ BRIEF = {
     "no-scan": "Mask without its scan", "off-scan": "Mask outside the scan",
     "empty": "Empty mask", "empty-part": "Some structures empty", "odd-label": "Unusual label", "no-hu": "No Hounsfield scale",
     "swapped": "Names may be swapped", "unlike": "Unlike the others",
+    "mark-outside": "Marked in the background", "mirrored": "Marked on the wrong side?",
 }  # fmt: skip
 
 
@@ -33,13 +34,15 @@ def brief(finding: Finding) -> str:
 
 def verdict(library: Library) -> str:
     """One sentence after opening: was anything found?"""
-    items = library.items
-    if not items and not library.unreadable:
+    everything = library.items
+    items = [i for i in everything if not library.decisions or library.decisions.of(library, i) is None]  # not yet decided
+    if not everything and not library.unreadable:
         return ""
     problems = sum(any(f.level == PROBLEM for f in i.findings) for i in items) + len(library.unreadable)
     remarks = sum(bool(i.findings) and all(f.level != PROBLEM for f in i.findings) for i in items)
     if not problems and not remarks:
-        return "Checked: slices, patients, masks and copies. No problems found."
+        done = "Checked. You have decided about everything." if library.decisions and any(i.findings for i in everything) else ""
+        return done or "Checked: slices, patients, masks and copies. No problems found."
     parts = [text for n, text in ((problems, f"{problems:,} with a problem"), (remarks, f"{remarks:,} with a remark")) if n]
     return f"Checked: {' and '.join(parts)}. One click on the left shows them."
 

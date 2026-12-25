@@ -170,6 +170,7 @@ class Library:
     people: dict[str, str] = field(default_factory=dict)  # patient ID in small letters -> the ID used for this person everywhere
     people_from: list[str] = field(default_factory=list)  # the tables in the folder that said so
     facts: list[Any] = field(default_factory=list, repr=False)  # what tables in the folder say about the patients
+    decisions: Any = field(default=None, repr=False)  # what somebody decided about patients: keep or skip
     has: Any = field(default=None, repr=False)  # who has which kinds of images; counted when first needed
     fields: dict[int, Any] = field(default_factory=dict, repr=False)  # DICOM fields read later, because somebody asked
 

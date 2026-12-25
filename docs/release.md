@@ -17,7 +17,10 @@ The apps are not signed, so macOS and Windows warn when they are opened for the 
 - A table of patients: who has which images, and who has all of them
 - Folders that nnU-Net can plan and train on right away
 - Recipes: make the same choice and the same split again
-- Hints about images with swapped names, and images that are cut off, turned or damaged
+- Keep or skip patients with one key; who was skipped, and why, is written beside every split
+- Small pictures of all patients at once
+- A warning if the scanner or the hospital alone tells the answer a model should learn
+- Hints about images with swapped names, and images that are cut off, turned or damaged, and segmentations in the wrong place
 - Compare two folders: which patients and images are in both
 - A new window: problems on the left, a large view with zoom, a ruler and CT windows
 

@@ -6,8 +6,9 @@ from collections.abc import Sequence
 
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
-from PySide6.QtWidgets import QBoxLayout, QCheckBox, QFormLayout, QFrame, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QBoxLayout, QCheckBox, QFormLayout, QFrame, QHBoxLayout, QLineEdit, QScrollArea, QVBoxLayout, QWidget
 
+from scantidy.decisions import Decision
 from scantidy.geometry import floats
 from scantidy.gui.basics import DropDown, button, empty, label
 from scantidy.gui.fields import Fields, all_fields
@@ -22,6 +23,55 @@ from scantidy.read.tables import main_facts
 # Usual brightness settings for CT: centre and width in Hounsfield units.
 MOST_FACTS = 5  # from tables, below the picture; the rest is one click away
 WINDOWS = {"As stored in the file": None, "Soft tissue": (50, 400), "Lung": (-600, 1500), "Bone": (400, 1800), "Brain": (40, 80)}
+
+
+class Decide(QWidget):
+    """Keep or skip, and why. The answer to every hint: only a person can say whether it matters."""
+
+    decided = Signal(object, str)  # True: skip, False: keep, None: undecided again; and the reason
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.made: Decision | None = None
+        self.reason = ""  # what is offered as the reason
+        self.keep = button("Keep  (K)", "filter", lambda: self.press(False))
+        self.skip = button("Skip  (X)", "filter", lambda: self.press(True))
+        self.keep.setToolTip("Looked at, and it is fine. It goes from the list on the left")
+        self.about = label("", "quiet", wrap=False)
+        self.why = QLineEdit()
+        self.why.setPlaceholderText("Why? It is written beside every split")
+        self.why.editingFinished.connect(self.explain)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        row.addWidget(self.keep)
+        row.addWidget(self.skip)
+        row.addWidget(self.about)
+        row.addStretch()
+        both = QVBoxLayout(self)
+        both.setContentsMargins(0, 0, 0, 0)
+        both.setSpacing(6)
+        both.addLayout(row)
+        both.addWidget(self.why)
+
+    def show_decision(self, made: Decision | None, subject: str, reason: str) -> None:
+        self.made, self.reason = made, reason
+        self.about.setText({"patient": "this patient", "scan": "this scan", "photo": "this photo"}[subject])
+        self.skip.setToolTip(f"Leave {self.about.text()} out of copies, splits and training folders. The files stay as they are")
+        for pressed, on in ((self.keep, made is not None and not made.skip), (self.skip, made is not None and made.skip)):
+            pressed.setProperty("on", on)
+            pressed.style().unpolish(pressed)
+            pressed.style().polish(pressed)
+        self.why.setVisible(made is not None and made.skip)
+        self.why.setText(made.because if made else "")
+
+    def press(self, skip: bool) -> None:
+        """The same button again takes the decision back."""
+        again = self.made is not None and self.made.skip == skip
+        self.decided.emit(None if again else skip, self.reason if skip else "")
+
+    def explain(self) -> None:
+        if self.made and self.made.skip and self.why.text().strip() != self.made.because:
+            self.decided.emit(True, self.why.text())
 
 
 class Details(QFrame):
@@ -81,6 +131,7 @@ class Details(QFrame):
 
     def build_text(self) -> QScrollArea:
         self.title = label(role="heading")
+        self.decide = Decide()
         self.findings = QVBoxLayout()
         self.findings.setSpacing(4)
         self.structures = QVBoxLayout()
@@ -99,6 +150,7 @@ class Details(QFrame):
         text.setSpacing(10)
         text.addWidget(self.title)
         text.addLayout(self.findings)
+        text.addWidget(self.decide)
         text.addLayout(self.structures)
         text.addLayout(self.facts)
         text.addWidget(self.everything, 0, Qt.AlignmentFlag.AlignLeft)
@@ -130,6 +182,7 @@ class Details(QFrame):
         self.more.hide()
         self.everything.hide()
         self.fill("", [], [])
+        self.decide.hide()
 
     def show_series(self, series: Series) -> None:
         if series is self.item:

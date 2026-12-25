@@ -40,6 +40,20 @@ def can_look(library: Library) -> bool:
     return library.patient_count >= FEWEST and any(s.get("Rows") and not s.is_mask and s.modality != "Slide" for s in library.series)
 
 
+def look_closer(
+    library: Library, progress: Callable[[int, int], None] = nothing, stop: Callable[[], bool] = never
+) -> list[tuple[Series, Finding]]:
+    """Everything that only the voxels show: images that do not fit their name, and segmentations that do not fit their image."""
+    from scantidy.learn.marks import check_marks
+
+    found = check_images(library, lambda done, total: progress(done, 2 * total), stop) if can_look(library) else []
+    return found + (check_marks(library, lambda done, total: progress(total + done, 2 * total), stop) if not stop() else [])
+
+
+def can_look_closer(library: Library) -> bool:
+    return can_look(library) or any(s.is_mask and s.is_volume and s.scan for s in library.series)
+
+
 def check_images(
     library: Library, progress: Callable[[int, int], None] = nothing, stop: Callable[[], bool] = never
 ) -> list[tuple[Series, Finding]]:

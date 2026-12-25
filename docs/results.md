@@ -96,6 +96,25 @@ expect less on other data.
 Left as they are, two patients were reported. In BraTS2021_01727, vessels are bright in “t1” and not in “t1ce”, as if the two were swapped. In
 BraTS2021_01694, the images show 63 mm of the brain, where 21 others show 128 to 146 mm.
 
+## Segmentations in the wrong place
+
+167 brain tumours of the same patients, each time with one wrong segmentation among good ones. None of the 167 untouched ones was reported.
+
+| Found, of 167 each | |
+| --- | --- |
+| Left and right swapped | 163 as such, 164 with the next check |
+| Front and back swapped, upside down | 119 and 123 |
+| Moved by 5, 10 and 20 voxels | 89, 103 and 125 |
+| Of another patient | 109 |
+
+Two more ideas were tried and left out: single voxels far from the rest (136 of the 167 good segmentations have them) and unusually large or
+small tumours (they do range from 13 to 362 ml).
+
+## What a model could cheat with
+
+In random tables without any connection, 3 of 1,500 comparisons gave a warning. In the 243 patients of TCGA, the hospital in the patient ID alone
+tells the IDH status right in 89 of 100 patients; blind guessing in 50. Whoever trains on these images should test on other hospitals.
+
 ## Folder for nnU-Net
 
 `verify_dataset_integrity` of nnU-Net 2.9.2 found nothing wrong with 32 cases made from radiotherapy contours (SlicerRtData). No model was
