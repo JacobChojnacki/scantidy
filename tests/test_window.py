@@ -6,7 +6,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QEventLoop, QSettings, QTimer
+from PySide6.QtCore import QEventLoop, QSettings, Qt, QTimer
 from PySide6.QtWidgets import QApplication
 
 from clapeg.gui import theme
@@ -274,3 +274,44 @@ def test_patients_are_found_by_scanner_settings(opened, make_scan):
     assert len(found.scans.rows.rows) == 5 and not row.below.isVisible()
     found.search.setText("120kv b70")
     wait(lambda: len(found.scans.rows.rows) == 1)
+
+
+def test_any_field_can_be_chosen_changed_and_removed(opened, make_scan):
+    from clapeg.gui.more import MoreFields
+
+    for i, echo in enumerate(("30", "93", "110")):
+        make_scan(f"more/{i}", series=f"7.{i}", StudyInstanceUID=f"7.{i}", PatientID=f"Q{i}", EchoTime=echo, FlipAngle="9")
+    opened.open_folder(str(make_scan.folder))
+    wait(lambda: opened.pages.currentWidget() is opened.found and len(opened.found.library.series) == 5)
+    row, table = opened.found.settings, opened.found.scans.rows
+
+    def dialog():
+        return row.findChildren(MoreFields)[-1]
+
+    row.more.click()
+    asked = dialog()
+    wait(lambda: asked.pages.currentIndex() == 1)
+    asked.search.setText("0018,1314")
+    asked.search.setText("echo ti")
+    assert asked.proxy.rowCount() == 1
+    asked.pick_first()
+    wait(lambda: asked.pages.currentIndex() == 2)
+    assert not asked.show_them.isEnabled()
+    asked.low.setText("80")
+    assert asked.left.text() == "2 patients, 2 series" and asked.list.item(0).isHidden()
+    asked.high.setText("x")
+    assert "not a number" in asked.left.text() and not asked.show_them.isEnabled()
+    asked.high.setText("100")
+    asked.show_them.click()
+    assert [s.patient for s in table.rows] == ["Q1"] and row.others[0].text() == "Echo Time: 80 to 100"
+
+    row.others[0].click()
+    changed = dialog()
+    assert changed.low.text() == "80" and changed.remove.isVisible()
+    changed.low.clear(), changed.high.clear()
+    changed.list.item(0).setCheckState(Qt.CheckState.Checked)
+    changed.show_them.click()
+    assert [s.patient for s in table.rows] == ["Q0"] and len(row.others) == 1
+    row.others[0].click()
+    dialog().remove.click()
+    assert len(table.rows) == 5 and not row.others

@@ -6,7 +6,9 @@ from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLayout, QLayoutItem, QMenu, QPushButton, QVBoxLayout, QWidget
 
+from clapeg.fields import Field, is_asked
 from clapeg.gui.basics import MenuButton, button, label
+from clapeg.gui.more import MoreFields
 from clapeg.model import Library, Series, plural
 from clapeg.settings import SETTINGS, Choice, Setting, how_many, values_in
 
@@ -22,7 +24,7 @@ class SettingsRow(QWidget):
         self.choice = Choice()
         self.names: dict[Setting, dict[str, str]] = {}
         above = QWidget()
-        line = Flow(above)
+        self.line = Flow(above)
         self.buttons: dict[Setting, QPushButton] = {}
         for setting in SETTINGS:
             made = MenuButton(setting.title)
@@ -30,7 +32,11 @@ class SettingsRow(QWidget):
             menu.aboutToShow.connect(lambda s=setting: self.fill(s))
             made.setMenu(menu)
             self.buttons[setting] = made
-            line.addWidget(made)
+            self.line.addWidget(made)
+        self.others: list[QPushButton] = []
+        self.more = button("More fields", "filter", self.open_more)
+        self.more.setToolTip("Any field of the DICOM files, for example the echo time or the age of the patient")
+        self.line.addWidget(self.more)
         self.whole = QCheckBox("Everything of these patients")
         self.whole.setToolTip("Also their other scans, slides and segmentations, so that each patient stays complete")
         self.whole.toggled.connect(self.set_whole)
@@ -61,13 +67,18 @@ class SettingsRow(QWidget):
             everywhere = len(values) == 1 and all(setting.of(s) for s in library.series)
             if values and not everywhere:
                 self.names[setting] = {name.casefold(): name for name, _ in values}
+        self.more.setVisible(any(map(is_asked, library.series)))
         self.refresh()
 
     def fill(self, setting: Setting) -> None:
         """The values, with the number of patients who are left with everything else that is chosen."""
         menu = self.buttons[setting].menu()
         menu.clear()
-        left = dict(values_in(Choice(self.choice.wanted).pick(self.library.series, self.library, but=setting), setting, self.library))
+        left = dict(
+            values_in(
+                Choice(self.choice.wanted, self.choice.fields).pick(self.library.series, self.library, but=setting), setting, self.library
+            )
+        )
         chosen = self.choice.wanted.get(setting, set())
         for value, name in self.names[setting].items():
             count = left.get(name, next((n for v, n in left.items() if v.casefold() == value), 0))
@@ -82,12 +93,26 @@ class SettingsRow(QWidget):
         self.refresh()
         self.changed.emit()
 
+    def open_more(self, change: Field | None = None) -> None:
+        dialog = MoreFields(self.library, self.choice, change, self)
+        dialog.chosen.connect(lambda made: self.set_field(change, made))
+        dialog.removed.connect(lambda old: self.set_field(old, None))
+        dialog.open()
+
+    def set_field(self, old: Field | None, new: Field | None) -> None:
+        """One button per field: choosing the same field again replaces it."""
+        kept = [f for f in self.choice.fields if f is not old and (new is None or f.tag != new.tag)]
+        self.choice.fields[:] = [*kept, *([new] if new else [])]
+        self.refresh()
+        self.changed.emit()
+
     def set_whole(self, on: bool) -> None:
         self.choice.whole = on
         self.changed.emit()
 
     def reset(self) -> None:
         self.choice.wanted.clear()
+        self.choice.fields.clear()
         self.refresh()
         self.changed.emit()
 
@@ -101,6 +126,17 @@ class SettingsRow(QWidget):
                 made.setProperty("on", bool(chosen))
                 made.style().unpolish(made)
                 made.style().polish(made)
+        for made in self.others:
+            self.line.removeWidget(made)
+            made.hide()
+            made.deleteLater()
+        self.others = []
+        for wanted in self.choice.fields:
+            made = button(f"{wanted.title}: {wanted.wanted()}".replace("&", "&&"), "filter", lambda f=wanted: self.open_more(f))
+            made.setProperty("on", True)
+            self.line.addWidget(made)
+            made.show()
+            self.others.append(made)
         for part in (self.below, self.whole, self.clear):
             part.setVisible(bool(self.choice))
 

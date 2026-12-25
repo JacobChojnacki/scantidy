@@ -29,13 +29,15 @@ def parser() -> argparse.ArgumentParser:
         words = ", ".join(s.word for s in SETTINGS)
         command.add_argument(
             "--with", dest="settings", action="append", default=[], metavar="SETTING=VALUE",
-            help=f"only scans made like this, e.g. --with voltage=120 --with kernel=B30. Settings: {words}",
+            help=f"only scans made like this, e.g. --with voltage=120 --with kernel=B30. Settings: {words}; or any DICOM field, "
+            "also with a range: EchoTime=80..120, PatientAge=65.., PatientSex=F, ContrastBolusAgent=none",
         )  # fmt: skip
         command.add_argument("--whole-patients", action="store_true", help="with --with: everything of the patients who have such a scan")
         return command
 
     add("open", "Open the window with a folder")
     add("check", "List all problems. Ends with code 1 when there are any")
+    add("fields", "List the DICOM fields in the files, with examples, to use with --with")
     table = add("table", "Save the metadata as a CSV table", "CSV file to write")
     kind = table.add_mutually_exclusive_group()
     kind.add_argument("--images", action="store_true", help="one row per image instead of one per series")
@@ -127,6 +129,9 @@ def command_line(options: argparse.Namespace) -> int:
             print(f"problem {path}: {reason}")
         return int(any(f.level == "problem" for _, f in found) or bool(library.unreadable))
 
+    if options.command == "fields":
+        return list_fields(library)
+
     if options.command == "table":
         return write_table(options, library, series, photos)
 
@@ -174,6 +179,16 @@ def command_line(options: argparse.Namespace) -> int:
     if result.link_table:
         print(f"Which code belongs to which patient (keep this private): {result.link_table}")
     return int(bool(result.failed))
+
+
+def list_fields(library: Library) -> int:
+    from pydicom.datadict import keyword_for_tag
+
+    from clapeg.fields import fields_here
+
+    for found, values in fields_here(library, show_progress):
+        print(f"{keyword_for_tag(found.tag):36}{', '.join(values[:6])}{f' and {len(values) - 6} more' if len(values) > 6 else ''}")
+    return 0
 
 
 def write_table(options: argparse.Namespace, library: Library, series: list[Series], photos: list[Photo]) -> int:

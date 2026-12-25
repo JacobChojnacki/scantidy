@@ -69,10 +69,13 @@ QPushButton[role="main"]:focus {{ border: 2px solid {ink}; }}
 QPushButton[role="main"]:disabled {{ background: {line}; color: {quiet}; border-color: {line}; }}
 QPushButton[role="link"] {{ background: transparent; border: none; color: {accent}; padding: 4px 0; text-align: left; }}
 QPushButton[role="link"]:hover, QPushButton[role="link"]:focus {{ text-decoration: underline; }}
-QPushButton[role="filter"] {{ padding: 4px 24px 4px 10px; text-align: left; }}
-QPushButton[role="filter"]:focus {{ padding: 3px 23px 3px 9px; }}
+QPushButton[role="filter"] {{ padding: 4px 10px; }}
+QPushButton[role="filter"]:focus {{ padding: 3px 9px; }}
 QPushButton[role="filter"][on="true"] {{ background: {selected}; border-color: {accent}; font-weight: 600; }}
 QPushButton::menu-indicator {{ image: none; }}
+QListWidget#values::item {{ padding: 5px 8px; }}
+QListWidget::indicator {{ width: 14px; height: 14px; border: 1px solid {quiet}; border-radius: 3px; background: {surface}; }}
+QListWidget::indicator:checked {{ background: {accent}; border-color: {accent}; image: url("{pictures}/tick-{name}.svg"); }}
 QMenu {{ background: {surface}; color: {ink}; border: 1px solid {line}; padding: 6px 0; }}
 QMenu::item {{ padding: 6px 18px 6px 12px; }}
 QMenu::item:disabled {{ color: {quiet}; }}

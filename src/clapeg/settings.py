@@ -11,6 +11,7 @@ import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
+from clapeg.fields import Field, read_wish
 from clapeg.geometry import floats
 from clapeg.model import Library, Photo, Series
 
@@ -77,18 +78,20 @@ SETTINGS = (
 
 @dataclass
 class Choice:
-    """Which settings are wanted: one of the values of each setting named here."""
+    """What is wanted: one of the values of each setting named here, and the same for any other DICOM field."""
 
     wanted: dict[Setting, set[str]] = field(default_factory=dict)
+    fields: list[Field] = field(default_factory=list)
     whole: bool = False  # everything of the patients who have such a scan, not only the scan itself
 
     def __bool__(self) -> bool:
-        return any(self.wanted.values())
+        return any(self.wanted.values()) or bool(self.fields)
 
-    def fits(self, series: Series, but: Setting | None = None) -> bool:
-        return all(not values or s is but or s.of(series).casefold() in values for s, values in self.wanted.items())
+    def fits(self, series: Series, but: Setting | Field | None = None) -> bool:
+        settings = all(not values or s is but or s.of(series).casefold() in values for s, values in self.wanted.items())
+        return settings and all(f is but or f.fits(series) for f in self.fields)
 
-    def pick(self, series: list[Series], library: Library, but: Setting | None = None) -> list[Series]:
+    def pick(self, series: list[Series], library: Library, but: Setting | Field | None = None) -> list[Series]:
         found = [s for s in series if self.fits(s, but)]
         if not self.whole or not self:
             return found
@@ -113,22 +116,29 @@ def values_in(series: Iterable[Series], setting: Setting, library: Library) -> l
 
 
 def read_choice(texts: Iterable[str], series: list[Series], library: Library, whole: bool = False) -> Choice:
-    """["voltage=120", "kernel=B30"]. Words need to be only a part of the value, numbers have to be the same."""
+    """["voltage=120", "kernel=B30", "EchoTime=80..120"]. Words need to be only a part of the value, numbers have to be the same."""
     choice = Choice(whole=whole)
     for text in texts:
-        word, _, value = text.partition("=")
-        setting = next((s for s in SETTINGS if s.word == word.strip().casefold()), None)
-        if setting is None or not value.strip():
-            raise ValueError(f"“{text}” is not clear. Write for example voltage=120. Known are: {', '.join(s.word for s in SETTINGS)}.")
+        word, _, value = (part.strip() for part in text.partition("="))
+        if not word or not value:
+            raise ValueError(f"“{text}” is not clear. Write for example voltage=120, or EchoTime=80..120 for any field of DICOM.")
+        setting = next((s for s in SETTINGS if s.word == word.casefold()), None)
+        if setting is None:
+            choice.fields.append(read_wish(word, value, library))
+            continue
         there = [name for name, _ in values_in(series, setting, library)]
-        wanted = value.strip().casefold()
+        wanted = value.casefold()
         if setting.unit:
-            asked = floats(wanted.removesuffix(setting.unit.casefold()))
-            fitting = [v for v in there if asked and floats(v.split()[0])[0] == asked[0]]
+            low, _, high = (floats(v.strip().removesuffix(setting.unit.casefold())) for v in wanted.partition(".."))
+            numbers = {v: floats(v.split()[0])[0] for v in there}
+            if ".." in wanted:
+                fitting = [v for v, n in numbers.items() if (low or high) and (not low or n >= low[0]) and (not high or n <= high[0])]
+            else:
+                fitting = [v for v, n in numbers.items() if low and n == low[0]]
         else:
             fitting = [v for v in there if wanted == v.casefold()] or [v for v in there if wanted in v.casefold()]
         if not fitting:
-            raise ValueError(f"No scan here has {word.strip()} {value.strip()}. There is: {', '.join(there) or 'nothing stored'}.")
+            raise ValueError(f"No scan here has {word} {value}. There is: {', '.join(there) or 'nothing stored'}.")
         choice.wanted.setdefault(setting, set()).update(v.casefold() for v in fitting)
     return choice
 

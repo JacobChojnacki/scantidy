@@ -73,7 +73,7 @@ def test_values_are_counted_in_patients(scanners):
 
 
 @pytest.mark.parametrize(
-    "asked, answer", [("voltage=80", "There is: 100 kV, 120 kV"), ("colour=red", "Known are: manufacturer"), ("kernel=", "is not clear")]
+    "asked, answer", [("voltage=80", "There is: 100 kV, 120 kV"), ("colour=red", "has no field"), ("kernel=", "is not clear")]
 )
 def test_a_wrong_wish_is_explained(scanners, capsys, tmp_path, asked, answer):
     assert main(["table", scanners.root, str(tmp_path / "x.csv"), "--with", asked]) == 2

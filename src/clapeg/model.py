@@ -169,6 +169,7 @@ class Library:
     stopped: bool = False
     people: dict[str, str] = field(default_factory=dict)  # patient ID in small letters -> the ID used for this person everywhere
     people_from: list[str] = field(default_factory=list)  # the tables in the folder that said so
+    fields: dict[int, Any] = field(default_factory=dict, repr=False)  # DICOM fields read later, because somebody asked
 
     def person(self, item: Series | Photo) -> str:
         """The patient. One name for everyone who has several IDs, as when scans and slides come from two archives."""
