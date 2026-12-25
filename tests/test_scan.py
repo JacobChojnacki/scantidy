@@ -204,3 +204,13 @@ def test_gap_inside_one_multiframe_file(make_scan):
     ds.save_as(path)
     series = one_series(make_scan)
     assert "2 slices missing in 1 place." in [f.text for f in series.findings] and series.get("PixelSpacing") == "1.0\\1.0"
+
+
+def test_letters_in_a_number_field_do_not_stop_anything(make_scan):
+    """Seen in a public test file: NumberOfFrames was written as 1A."""
+    path = make_scan("odd", NumberOfFrames=11)
+    data = path.read_bytes()
+    assert data.count(b"IS\x02\x0011") == 1
+    path.write_bytes(data.replace(b"IS\x02\x0011", b"IS\x02\x001A"))
+    (series,) = scan(make_scan.folder).series
+    assert series.frames == 1 and series.get("Rows") == "128"

@@ -1,4 +1,6 @@
 import csv
+import os
+import tempfile
 
 from pathlib import Path
 
@@ -193,7 +195,10 @@ def test_wrong_labels_are_found():
     rng = np.random.default_rng(0)
     truth = np.arange(300) % 3
     nothing = np.zeros((0, 2)), np.zeros((0, 128))
-    looks = [Look(np.zeros(1), *nothing, nothing, (np.eye(3)[t].repeat(20) + rng.normal(0, 0.5, 60)).astype(np.float32)) for t in truth]
+    looks = [
+        Look(np.zeros(1), *nothing, nothing, (np.eye(3)[t].repeat(20) + rng.normal(0, 0.5, 60)).astype(np.float32), np.zeros((1, 1)))
+        for t in truth
+    ]
     given = truth.copy()
     given[:12] = (given[:12] + 1) % 3
     found = doubtful_labels(looks, [f"label {g}" for g in given], list(range(300)))
@@ -208,3 +213,27 @@ def test_split_is_the_same_on_another_computer(cohort, tmp_path):
     shutil.copytree(cohort.folder, moved)
     first, second = split(cohort.folder, tmp_path / "a"), split(moved, tmp_path / "b")
     assert {r["patient"]: r["part"] for r in rows(first)} == {r["patient"]: r["part"] for r in rows(second)}
+
+
+def test_the_same_lettering_does_not_make_two_people_one():
+    """Two different pictures with the same large markers. Found on real chest X-rays with printed scores."""
+    import cv2
+
+    from clapeg.learn.recognise import in_arrangement, laid_over, look
+
+    def picture(seed):
+        rough = np.random.default_rng(seed).integers(40, 200, (12, 12), np.uint8)
+        image = cv2.GaussianBlur(cv2.resize(rough, (640, 640), interpolation=cv2.INTER_CUBIC), (0, 0), 9)
+        for number, (x, y) in enumerate([(30, 80), (30, 300), (30, 560), (460, 80), (460, 300), (460, 560)]):
+            cv2.putText(image, f"CXR {number}", (x, y), cv2.FONT_HERSHEY_SIMPLEX, 1.6, 255, 5)
+        return image
+
+    def seen(image):
+        path = os.path.join(tempfile.mkdtemp(), "x.png")
+        cv2.imwrite(path, image)
+        return look(("photo", [path]))
+
+    one, other, copy = seen(picture(1)), seen(picture(2)), seen(cv2.resize(picture(1), (400, 400), interpolation=cv2.INTER_AREA))
+    for partner, same in ((other, False), (copy, True)):
+        count, move = in_arrangement(one.places, one.points, partner.places, partner.points)
+        assert count >= 20 and (laid_over(one.small, partner.small, move) >= 0.75) is same

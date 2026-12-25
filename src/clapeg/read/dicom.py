@@ -34,6 +34,9 @@ def read_dicom(path: str, declared: bool = True) -> Record:
             return None
         if not any(k in values for k in ("SOPInstanceUID", "Modality", "Rows")):
             return (path, "Damaged file: no readable DICOM header") if declared else None
+        for name in ("Rows", "Columns", "NumberOfFrames", "BitsAllocated", "SamplesPerPixel"):
+            if not re.fullmatch(r"\d+", values.get(name, "0")):
+                del values[name]  # everything after this may rely on whole numbers
         fingerprint, damaged = check_pixels(stream, header, size)
     kind = values.get("SOPClassUID")
     offsets = read_frames(path, values) if kind in ENHANCED else read_dose(path) if kind == DOSE else []

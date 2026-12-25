@@ -34,6 +34,8 @@ TIED = 20  # this many points in the same arrangement: same image or neighbourin
 
 EQUAL = 40  # this many: surely the same image
 
+FITS, SURE = 0.5, 0.75  # laid over each other, they must also look alike; different chest X-rays reach 0.7, copies 0.79 or more
+
 MOST = 20000  # above this many images the search for points would take too long
 
 
@@ -44,6 +46,7 @@ class Look:
     points: np.ndarray  # points: 128 numbers each
     mirrored: tuple[np.ndarray, np.ndarray]
     shape: np.ndarray  # what the label check sees
+    small: np.ndarray  # a quarter of the size in which the points were found
 
 
 def look(job: tuple[str, list]) -> Look | None:
@@ -69,7 +72,9 @@ def look(job: tuple[str, list]) -> Look | None:
         if length < 0.5:
             return None  # blank images look like nothing
         plain = to_grey(images[0], 320)
-        return Look((whole / length).astype(np.float32), *find_points(plain), find_points(plain[:, ::-1]), outline(images[0]))
+        return Look(
+            (whole / length).astype(np.float32), *find_points(plain), find_points(plain[:, ::-1]), outline(images[0]), to_grey(plain, 80)
+        )
     except Exception:
         return None  # cannot be displayed: it can only be tied by its header
 
@@ -133,21 +138,26 @@ def find_equal(
         found: list[tuple[int, int, int]] = []
         if stop():
             return found
-        for places, points in ((known[i].places, known[i].points), known[i].mirrored):
+        small = known[i].small
+        for (places, points), picture in (((known[i].places, known[i].points), small), (known[i].mirrored, small[:, ::-1])):
             if not len(points):
                 continue
             nearest, _ = index.knnSearch(points.astype(np.float32), min(6, len(owner)), params={"checks": 64})
             votes = Counter(int(o) for row in nearest for o in set(owner[row]))
             for other, count in votes.most_common(9):
-                if other != i and count >= 4:
-                    found.append((min(i, other), max(i, other), in_arrangement(places, points, known[other].places, known[other].points)))
+                if other == i or count < 4:
+                    continue
+                fitting, move = in_arrangement(places, points, known[other].places, known[other].points)
+                if fitting >= TIED and move is not None:
+                    alike = laid_over(picture, known[other].small, move)
+                    if alike >= FITS:
+                        found.append((min(i, other), max(i, other), fitting if alike >= SURE else TIED))
         return found
 
     with ThreadPoolExecutor(4) as pool:
         for done, found in enumerate(pool.map(partners, usable), 1):
             for a, b, count in found:
-                if count >= TIED:
-                    tied.add((a, b))
+                tied.add((a, b))
                 if count >= EQUAL:
                     equal.add((a, b))
             if done % 20 == 0:
@@ -155,21 +165,43 @@ def find_equal(
     return sorted(equal), sorted(tied), False
 
 
-def in_arrangement(places_a, points_a, places_b, points_b) -> int:
-    """How many points of two images fit on each other after moving, turning and resizing."""
+def in_arrangement(places_a, points_a, places_b, points_b) -> tuple[int, np.ndarray | None]:
+    """How many points of two images fit on each other after moving, turning and resizing; and that movement."""
     import cv2
 
     if min(len(points_a), len(points_b)) < 6:
-        return 0
+        return 0, None
     matches = cv2.BFMatcher(cv2.NORM_L2).knnMatch(points_a.astype(np.float32), points_b.astype(np.float32), k=2)
     clear = [m[0] for m in matches if len(m) == 2 and m[0].distance < 0.8 * m[1].distance]
     if len(clear) < 6:
-        return 0
+        return 0, None
     source, target = places_a[[m.queryIdx for m in clear]], places_b[[m.trainIdx for m in clear]]
     move, inside = cv2.estimateAffinePartial2D(source, target, method=cv2.RANSAC, ransacReprojThreshold=4)
     if move is None or not 0.5 < float(np.hypot(move[0, 0], move[0, 1])) < 2:
-        return 0
-    return int(inside.sum())
+        return 0, None
+    return int(inside.sum()), move
+
+
+def laid_over(one: np.ndarray, other: np.ndarray, move: np.ndarray) -> float:
+    """How alike two images are where they cover each other (1: the same).
+
+    Points alone can be fooled: two X-rays of different people with the same lettering share many of them.
+    """
+    import cv2
+
+    move = move.copy()
+    move[:, 2] /= 4  # found in images four times as large
+    size = other.shape[1], other.shape[0]
+    moved = cv2.warpAffine(one.astype(np.float32), move, size)
+    inside = cv2.erode(cv2.warpAffine(np.ones_like(one), move, size), np.ones((5, 5), np.uint8)) > 0
+    if inside.mean() < 0.2:
+        return 0.0
+    parts = []
+    for image in (moved, other.astype(np.float32)):
+        detail = (cv2.GaussianBlur(image, (0, 0), 1) - cv2.GaussianBlur(image, (0, 0), 8))[inside]
+        detail = np.clip(detail, *np.percentile(detail, (2, 98)))  # letters and markers must not outweigh the anatomy
+        parts.append((detail - detail.mean()) / (detail.std() + 1e-6))
+    return float((parts[0] * parts[1]).mean())
 
 
 def lookalikes(looks: list[np.ndarray | None]) -> list[tuple[int, int]]:

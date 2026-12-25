@@ -67,7 +67,7 @@ def save_volumes(
         name = name if re.search("[A-Za-z]{2}", name) else s.modality
         base = f"{code}/{numbers[code]:03d}_{name}"
         look_for_face = options.hide_faces and is_head(s) is not False
-        masks = [m for m in s.masks if m.scan is s or not s.is_volume or m.patient] if s.modality != "RTDOSE" else []
+        masks = [m for m in s.masks if m.scan is s or not s.is_volume] if s.modality != "RTDOSE" else []
         jobs.append((s, masks, str(work / base), look_for_face, is_head(s) is True))
         facts.append({"patient": code} | {k: s.get(v) for k, v in FACTS.items()})
 

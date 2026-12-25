@@ -130,7 +130,7 @@ def save_split(
     write_csv(work / "files.csv", ["part", "group", "label", "position", "file"], files)
     if equal or tied:
         kinds = [(pair, "same image") for pair in sorted(set(equal))]
-        kinds += [(pair, "altered version or neighbouring slice") for pair in sorted(set(tied) - set(equal))]
+        kinds += [(pair, "very similar, for example a neighbouring slice") for pair in sorted(set(tied) - set(equal))]
         rows = ([place(cases[a].paths[0]), place(cases[b].paths[0]), cases[a].label, cases[b].label, kind] for (a, b), kind in kinds)
         write_csv(work / "equal images.csv", ["first", "second", "label of first", "label of second", "kind"], rows)
     if doubtful:

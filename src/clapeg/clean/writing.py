@@ -28,7 +28,7 @@ def _text_model():
 
 
 def find_text(values: np.ndarray, sure: float = 0.5) -> list[Box]:
-    """Boxes around everything that looks like writing."""
+    """Boxes around everything that looks like writing, also grey letters on a grey background."""
     import cv2
 
     image = eight_bit(values)
@@ -36,21 +36,40 @@ def find_text(values: np.ndarray, sure: float = 0.5) -> list[Box]:
     rows, columns = image.shape[:2]
     scale = min(4, 960 / max(rows, columns))
     height, width = (max(32, round(n * scale / 32) * 32) for n in (rows, columns))
+    ready = cv2.resize(image, (width, height), interpolation=cv2.INTER_CUBIC).astype(np.float32)
+    grey = ready.mean(axis=2)
+    detail = grey - cv2.GaussianBlur(grey, (0, 0), 12)  # evens out light and dark areas, so that faint letters stand out
+    strong = np.clip(128 + detail * 40 / max(4.0, float(detail.std())), 0, 255)
+    found = [*_boxes(ready, sure), *_boxes(np.repeat(strong[..., None], 3, axis=2), max(sure, 0.65))]
+    boxes: list[Box] = []
+    for left, top, right, bottom in found:
+        box = (
+            max(0, int(left * columns / width)), max(0, int(top * rows / height)),
+            min(columns, int(right * columns / width) + 1), min(rows, int(bottom * rows / height) + 1),
+        )  # fmt: skip
+        if not any(b[0] <= box[0] and b[1] <= box[1] and b[2] >= box[2] and b[3] >= box[3] for b in boxes):
+            boxes.append(box)
+    return boxes
+
+
+def _boxes(ready: np.ndarray, sure: float) -> list[tuple[float, float, float, float]]:
+    """Run the model on a prepared picture (0 to 255, sides divisible by 32)."""
+    import cv2
+
     net = _text_model()
-    ready = cv2.resize(image, (width, height), interpolation=cv2.INTER_CUBIC).astype(np.float32) / 127.5 - 1
-    net.setInput(np.ascontiguousarray(ready.transpose(2, 0, 1)[None]))
+    net.setInput(np.ascontiguousarray((ready / 127.5 - 1).astype(np.float32).transpose(2, 0, 1)[None]))
     likely = net.forward()[0, 0]
     mask = (likely > 0.3).astype(np.uint8)
     boxes = []
-    for outline in cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)[0]:
+    for outline in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
         x, y, w, h = cv2.boundingRect(outline)
         inside = mask[y : y + h, x : x + w] > 0
         if min(w, h) < 3 or likely[y : y + h, x : x + w][inside].mean() < sure:
             continue
-        edge = max(4, 0.6 * min(w, h))  # the model marks the core of a line; letters reach further
-        left, top = int((x - edge) * columns / width), int((y - edge) * rows / height)
-        right, bottom = int((x + w + edge) * columns / width) + 1, int((y + h + edge) * rows / height) + 1
-        boxes.append((max(0, left), max(0, top), min(columns, right), min(rows, bottom)))
+        if min(w, h) > 0.1 * max(ready.shape[:2]):
+            continue  # a lung or a tumour; nobody writes a name in letters that large
+        edge = max(5, 0.7 * min(w, h))  # the model marks the core of a line; letters reach further
+        boxes.append((x - edge, y - edge, x + w + edge, y + h + edge))
     return boxes
 
 

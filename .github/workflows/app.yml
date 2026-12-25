@@ -1,0 +1,37 @@
+# Apps for people without Python. Download them from the run, under "Artifacts".
+name: app
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: ["packaging/**", "pyproject.toml", "uv.lock", ".github/workflows/app.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, name: clapeg-mac }
+          - { os: windows-latest, name: clapeg-windows }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run --group app pyinstaller --noconfirm packaging/clapeg.spec
+      - name: Try it
+        shell: bash
+        run: |
+          uv run python packaging/try.py dist
+      - if: runner.os == 'macOS'
+        run: ditto -c -k --keepParent dist/clapeg.app clapeg-mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ runner.os == 'macOS' && 'clapeg-mac.zip' || 'dist/clapeg' }}
+          retention-days: 30
