@@ -8,7 +8,7 @@ from PySide6.QtCore import QAbstractListModel, QAbstractTableModel, QModelIndex,
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QListView, QStyle, QStyledItemDelegate, QTableView
 
-from clapeg.checks import brief
+from clapeg.check.library import brief
 from clapeg.gui import theme
 from clapeg.gui.pixels import Loader, load_photo
 from clapeg.gui.strip import paint_strip

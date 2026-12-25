@@ -26,18 +26,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )  # fmt: skip
 
-from clapeg.export import (
-    Result,
-    held_back_table,
-    new_folder,
-    save_photo_table,
-    save_series_table,
-    save_sorted,
-    save_without_details,
-)  # fmt: skip
 from clapeg.gui.details import label
 from clapeg.gui.work import Work
 from clapeg.model import Library, Photo, Series, human_size, plural
+from clapeg.save.files import Result, new_folder
+from clapeg.save.private import save_without_details  # fmt: skip
+from clapeg.save.sorted import save_sorted
+from clapeg.save.tables import held_back_table, save_photo_table, save_series_table
 
 SORTED, PRIVATE, TABLE, SPLIT = range(4)
 KINDS = [
@@ -191,11 +186,11 @@ class SaveDialog(QDialog):
         kind = self.kinds.checkedId()
         _, series, photos = self.scopes[self.scope.currentIndex()]
         if kind == SPLIT:
-            from clapeg.split import save_split
+            from clapeg.learn.split import save_split
 
             self.work = Work(save_split, self.library, series, photos, parent, pictures=self.pictures)
         elif kind == PRIVATE:
-            from clapeg.deid import Options
+            from clapeg.clean.header import Options
 
             options = Options(research=self.research.isChecked(), hide_faces=self.faces.isChecked())
             self.work = Work(save_without_details, self.library, series, photos, parent, options=options)
@@ -314,7 +309,7 @@ class SaveDialog(QDialog):
 
     def open_held(self) -> None:
         """Contains original paths, so it is stored with the private data and not in the copy."""
-        from clapeg.scan import cache_folder
+        from clapeg.read.cache import cache_folder
 
         path = cache_folder() / "held back.csv"
         held_back_table(self.result_, path)

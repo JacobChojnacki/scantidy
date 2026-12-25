@@ -10,8 +10,8 @@ from typing import Any
 import pydicom
 
 from clapeg.config import KEYS
-from clapeg.dicom_stats import extract_image_statistics
-from clapeg.header import text
+from clapeg.read.header import text
+from clapeg.read.pixels import extract_image_statistics
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +45,7 @@ def extract_dicom_meta_data(filename: str) -> dict[str, Any] | None:
 
 def categorize_dicom_by_modality_and_patient(source_folder: str, output_folder: str) -> Path:
     """Sort all DICOM files into type / patient / study / series. Returns the new folder inside output_folder."""
-    from clapeg.export import save_sorted
+    from clapeg.save.sorted import save_sorted
     from clapeg.scan import scan
 
     Path(output_folder).mkdir(parents=True, exist_ok=True)
@@ -55,7 +55,7 @@ def categorize_dicom_by_modality_and_patient(source_folder: str, output_folder: 
 
 def generate_report_for_folders(folder: str) -> Path:
     """Write series.csv into the folder: one row per series, with its problems. Returns its path."""
-    from clapeg.export import save_series_table
+    from clapeg.save.tables import save_series_table
     from clapeg.scan import scan
 
     path = Path(folder) / "series.csv"

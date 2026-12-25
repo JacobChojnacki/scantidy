@@ -131,6 +131,9 @@ class Photo:
         return " ".join([*parts, *(f.text for f in self.findings)]).casefold()
 
 
+Record = Image | Photo | tuple[str, str] | None
+
+
 @dataclass(slots=True)
 class Library:
     """Everything found in one folder."""

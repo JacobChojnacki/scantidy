@@ -8,8 +8,13 @@ from PIL import Image as Pillow
 from pydicom.dataset import Dataset
 from pydicom.sequence import Sequence
 
-from clapeg.deid import Coder, Options, actions, clean_dicom, safe_description
-from clapeg.export import cell, plan_sorted, save_sorted, save_without_details
+from clapeg.clean.codes import Coder
+from clapeg.clean.dicom import clean_dicom
+from clapeg.clean.header import Options, actions
+from clapeg.clean.words import safe_description
+from clapeg.save.private import save_without_details
+from clapeg.save.sorted import plan_sorted, save_sorted
+from clapeg.save.tables import cell
 from clapeg.scan import scan
 
 
@@ -200,7 +205,7 @@ def test_photo_loses_details_but_no_pixels(make_photo, tmp_path, suffix):
 
 
 def test_photo_stays_upright(tmp_path):
-    from clapeg.deid import clean_jpeg
+    from clapeg.clean.photo import clean_jpeg
 
     exif = Pillow.Exif()
     exif[0x0112], exif[0x010F] = 6, "Canon"
@@ -267,7 +272,7 @@ def test_full_disk_leaves_no_half_file(make_scan, tmp_path, monkeypatch):
     def full(*_):
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr("clapeg.export.shutil.copystat", full)
+    monkeypatch.setattr("clapeg.save.files.shutil.copystat", full)
     result = save_sorted(library, library.series, [], tmp_path)
     assert result.saved == 0 and result.failed and not list(result.folder.rglob("*.dcm"))
 
@@ -276,7 +281,7 @@ def test_full_disk_leaves_no_half_file(make_scan, tmp_path, monkeypatch):
 def test_dates_and_names_missing_from_the_standards_table(make_scan, research):
     from pydicom.datadict import DicomDictionary
 
-    from clapeg.deid import action_for
+    from clapeg.clean.header import action_for
 
     path = make_scan("a")
     ds = pydicom.dcmread(path)

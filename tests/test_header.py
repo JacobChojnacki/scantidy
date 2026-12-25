@@ -7,7 +7,7 @@ import pytest
 
 from pydicom.data import get_testdata_file
 
-from clapeg.header import read_carefully, read_quickly
+from clapeg.read.header import read_carefully, read_quickly
 
 FOLDER = Path(get_testdata_file("CT_small.dcm")).parent
 SAMPLES = [p for p in sorted(FOLDER.rglob("*")) if p.is_file() and p.read_bytes()[128:132] == b"DICM"]
@@ -48,7 +48,7 @@ def test_quick_reader_handles_most_files():
 @pytest.mark.parametrize("charset, name", [("ISO_IR 192", "Bryłkowski^Łucja"), ("ISO_IR 100", "Müller^José"), ("ISO_IR 101", "Żółć^Ewa")])
 @pytest.mark.parametrize("implicit", [False, True])
 def test_names_in_other_alphabets(tmp_path, charset, name, implicit):
-    from clapeg.reader import read_file
+    from clapeg.read.files import read_file
 
     ds = pydicom.dcmread(get_testdata_file("MR_small_implicit.dcm" if implicit else "MR_small.dcm"))
     ds.SpecificCharacterSet, ds.PatientName = charset, name

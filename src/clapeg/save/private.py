@@ -1,0 +1,280 @@
+"""The copy without patient details."""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import os
+import re
+
+from collections import Counter, defaultdict
+from collections.abc import Callable
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+
+from clapeg.check.rules import OFTEN_BURNED_IN, burned_in, regions_in
+from clapeg.clean.codes import Coder
+from clapeg.clean.dicom import LeakError, clean_dicom
+from clapeg.clean.header import Options
+from clapeg.clean.heads import align_head
+from clapeg.clean.nifti import clean_nifti
+from clapeg.clean.photo import clean_photo
+from clapeg.clean.words import safe_description
+from clapeg.clean.writing import written_on_all
+from clapeg.geometry import floats, normal_of, projected
+from clapeg.model import Image, Library, Photo, Series, plural
+from clapeg.read.cache import cache_folder
+from clapeg.read.nifti import is_nifti, load_volume, scan_geometry
+from clapeg.read.pixels import frames_of, load_slice
+from clapeg.save.files import Result, check_target, exact_copies, finish, never, new_folder, nothing, safe_name
+from clapeg.save.tables import cell, write_csv
+from clapeg.save.workers import in_workers
+from clapeg.scan import Progress
+
+DOCUMENTS = ("1.2.840.10008.5.1.4.1.1.88.", "1.2.840.10008.5.1.4.1.1.104.")  # reports, PDF
+
+
+def hold_back(series: Series) -> str:
+    """Reason why a series cannot be cleaned at all."""
+    if series.get("SOPClassUID").startswith(DOCUMENTS) or series.modality in ("SR", "DOC"):
+        return "Reports and documents contain free text that cannot be cleaned safely."
+    return ""
+
+
+def hides_text(series: Series) -> bool:
+    """Types of image that usually carry writing are cleaned one by one, even if the file claims there is none."""
+    return bool(burned_in(series.images)) or series.modality in OFTEN_BURNED_IN
+
+
+def is_head(series: Series) -> bool | None:
+    """True or False if the file says so; None if it does not."""
+    if series.modality not in ("MR", "CT", "PT", "NIfTI"):
+        return False
+    said = regions_in(f"{series.get('BodyPartExamined')} {series.get('StudyDescription')} {series.name}")
+    return "head" in said if said else None
+
+
+def _look(job: tuple[str, list]):
+    """Runs in a worker process, before cleaning: ("face", ...) aligns a head, ("text", ...) looks for writing."""
+
+    kind, given = job
+    try:
+        if kind == "text":
+            return written_on_all([load_slice(*place).values for place in given])
+        if len(given) == 1:
+            voxels, header = load_volume(given[0])
+            return align_head(voxels.transpose(2, 1, 0), *scan_geometry(header))
+        paths, spacing, orientation, positions = given
+        volume = np.stack([load_slice(path).values for path in paths])
+        right, down = np.array(orientation[:3]), np.array(orientation[3:])
+        step = np.array(positions[-1]) - np.array(positions[0])
+        distance = float(np.linalg.norm(step)) / max(1, len(paths) - 1)
+        directions = np.stack([right, down, step / max(1e-6, float(np.linalg.norm(step)))], axis=1)
+        return align_head(volume, positions[0], (spacing[1], spacing[0], distance), directions.ravel())
+    except Exception:
+        return None  # counts as "could not be checked"
+
+
+def one_volume(series: Series) -> list[Image]:
+    """One image per position, in order along the scan axis; of several time points, the first."""
+    normal = normal_of(series.first)
+    volume: dict[float, Image] = {}
+    for image in series.images:
+        if not image.damaged:
+            volume.setdefault(round(projected(image.position, normal), 2), image)
+    return [volume[key] for key in sorted(volume)]
+
+
+def prepare_images(series: list[Series], hide_faces: bool, stop: Callable[[], bool], progress: Progress) -> tuple[dict, dict, list]:
+    """(series -> alignment of the head, series -> reason to hold it back, series without a recognisable head).
+
+    Keys are series IDs with patient.
+    """
+    unclear: list[Series] = []
+    alignments: dict[tuple[str, str], object] = {}
+    reasons: dict[tuple[str, str], str] = {}
+    jobs: list[tuple[str, list]] = []
+    meant: list[list[Series]] = []
+    frames: dict[tuple, list[Series]] = defaultdict(list)
+    for s in series:
+        if hides_text(s) or not s.get("Rows"):
+            continue  # cleaned image by image
+        shown = frames_of([i for i in s.images if not i.damaged])
+        if s.modality != "NIfTI" and shown and "MOSAIC" not in s.get("ImageType").upper():  # rows of small brains look like lines of text
+            jobs.append(("text", [shown[len(shown) * q // 4] for q in ((1, 2, 3) if len(shown) > 3 else (0,))]))
+            meant.append([s])
+        head = is_head(s)
+        if not hide_faces or head is False:
+            continue
+        if s.modality == "NIfTI":
+            if s.name.casefold() not in ("seg", "mask", "label", "labels"):
+                jobs.append(("face", [s.first.path]))
+                meant.append([s])
+        elif len(s.offsets) >= 10 and len(s.images) >= len(s.offsets):
+            # Series of one examination share their coordinates: one alignment serves them all.
+            frames[s.patient, s.get("FrameOfReferenceUID") or s.uid].append(s)
+        elif head and s.frames >= 10:
+            reasons[s.uid, s.patient] = "The face cannot be removed: slice positions are not stored in the usual way."
+        elif head and (normal := normal_of(s.first)) and abs(normal[0]) > 0.8:
+            reasons[s.uid, s.patient] = "Single slices from the side show the profile of the face."
+    for together in frames.values():
+        best = max(together, key=lambda s: (is_head(s) is True, len(s.offsets)))
+        images = one_volume(best)
+        geometry = [floats(best.get("PixelSpacing")), floats(best.get("ImageOrientationPatient")), [i.position for i in images]]
+        jobs.append(("face", [[i.path for i in images], *geometry]))
+        meant.append(together)
+
+    for done, (job, group, found) in enumerate(zip(jobs, meant, in_workers(_look, jobs, stop, fewest=4)), 1):
+        for s in group:
+            key = (s.uid, s.patient)
+            if job[0] == "text":
+                if found:
+                    reasons[key] = "There is writing in the image. Look at it first."
+            elif found is not None and found.reliable:
+                alignments[key] = found
+            elif is_head(s):
+                reasons[key] = "The face could not be removed reliably."
+            else:
+                unclear.append(s)
+        progress(done, len(jobs))
+    return alignments, reasons, unclear
+
+
+_coder = _options = None
+
+
+def _start_worker(secret: bytes, options) -> None:
+    global _coder, _options
+
+    _coder, _options = Coder(secret), options
+
+
+def _clean_one(job: tuple) -> tuple[str, str, str, int, str]:
+    """Runs in a worker process: (source, target, digest, places covered, problem)."""
+
+    source, target, kind, cover_text, alignment = job
+    covered = 0
+    try:
+        if kind == "photo":
+            data, suffix, covered = clean_photo(source, _options.hide_faces)
+            target += suffix
+        elif is_nifti(source):
+            data = clean_nifti(source, alignment)
+        else:
+            data, cleaned = clean_dicom(source, _coder, _options, cover_text, alignment)
+            covered = cleaned.places
+        path = Path(target)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha256(data).hexdigest()
+        try:
+            with open(path, "xb") as stream:
+                stream.write(data)
+            if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                raise ValueError("The copy differs after writing. Check the drive.")
+        except (OSError, ValueError):
+            path.unlink(missing_ok=True)
+            raise
+        return source, target, digest, covered, ""
+    except LeakError as error:
+        return source, target, "", 0, f"HELD {error}"
+    except Exception as error:
+        return source, target, "", 0, str(error)[:200] or type(error).__name__
+
+
+def save_without_details(
+    library: Library, series: list[Series], photos: list[Photo], parent: str | os.PathLike, options=None,
+    progress: Progress = nothing, stop: Callable[[], bool] = never,
+) -> Result:  # fmt: skip
+
+    options = options or Options()
+    check_target(library, parent, sum(s.size for s in series) + sum(p.size for p in photos))
+    coder = Coder.for_project(options.project)
+    result = Result(new_folder(parent, f"clapeg copy without patient details {date.today()}"))
+    work = result.folder.with_name(result.folder.name + " (incomplete)")
+    work.mkdir()
+
+    jobs: list[tuple] = []
+    patients: dict[str, tuple[str, str]] = {}
+    studies: dict[str, list[str]] = defaultdict(list)  # code -> its studies, in order
+    numbers: Counter[str] = Counter()  # code -> series so far
+    alignments, reasons, unclear = prepare_images(series, options.hide_faces, stop, progress)
+    without_face = 0
+    for s in series:
+        if reason := hold_back(s) or reasons.get((s.uid, s.patient), ""):
+            result.held_back += [(i.path, reason) for i in s.images]
+            continue
+        code = coder.patient(s.patient or s.get("StudyInstanceUID") or s.first.uid or s.first.path)
+        patients[code] = (s.patient, s.get("PatientName"))
+        if (study := s.get("StudyInstanceUID")) not in studies[code]:
+            studies[code].append(study)
+        numbers[code] += 1
+        alignment, cover_text = alignments.get((s.uid, s.patient)), hides_text(s)
+        without_face += alignment is not None and not alignment.brain_only
+        if s.modality == "NIfTI":
+            name = safe_description(s.name).replace(" ", "_") or "volume"
+            target = work / f"Scans/NIfTI/{code}/{numbers[code]:03d}_{name}.nii.gz"
+            jobs.append((s.first.path, str(target), "nifti", False, alignment))
+            continue
+        place = f"study {studies[code].index(study) + 1}/series {numbers[code]:03d}"
+        folder = f"Scans/{safe_name(s.modality, 'Unknown type')}/{code}/{place}"
+        for index, image in enumerate(s.images, 1):
+            if image.damaged:
+                result.held_back.append((image.path, f"{image.damaged}."))
+            else:
+                jobs.append((image.path, str(work / folder / f"{index:04d}.dcm"), "dicom", cover_text, alignment))
+    unique = [p for p in photos if not any(f.code == "copy" for f in p.findings)]
+    for index, p in enumerate(unique, 1):
+        if p.format in ("RAW", "GIF") or p.damaged:
+            result.held_back.append((p.path, f"{p.damaged}." if p.damaged else f"{p.format} photos cannot be cleaned safely."))
+        else:
+            jobs.append((p.path, str(work / "Photos" / f"photo {index:05d}"), "photo", False, None))
+
+    rows = []
+    cleaned = in_workers(_clean_one, jobs, stop, _start_worker, (coder.secret, options))
+    text_in = faces_in = 0
+    for done, (source, target, digest, covered, problem) in enumerate(cleaned, 1):
+        if problem.startswith("HELD "):
+            result.held_back.append((source, problem[5:] + "."))
+        elif problem:
+            result.failed.append((source, problem))
+        else:
+            rows.append((Path(target).relative_to(work).as_posix(), digest))
+            result.saved += 1
+            is_photo = target.endswith((".jpg", ".png", ".bmp"))
+            faces_in, text_in = faces_in + (is_photo and covered > 0), text_in + (not is_photo and covered > 0)
+        progress(done, len(jobs))
+    result.stopped = stop() and result.saved + len(result.failed) < len(jobs)
+    bare = sum(a.brain_only for a in alignments.values())
+    for count, text in (
+        (bare, f"{plural(bare, 'head scan')} had no skull and no face any more."),
+        (len(unclear), f"No head was recognised in {plural(len(unclear), 'volume')}, so nothing was removed there. Look at them."),
+        (text_in, f"Writing was blacked out in {plural(text_in, 'image')}."),
+        (without_face, f"The face was removed from {plural(without_face, 'head scan')}. The brain was not touched."),
+        (faces_in, f"Faces were covered in {plural(faces_in, 'photo')}."),
+    ):
+        if count:
+            result.changed.append(text)
+    # No original names or paths in here: this file travels with the copy.
+    write_csv(work / "files.csv", ["file", "sha256"], sorted(rows))
+    result.left_out, different = exact_copies(series, photos)
+    result.held_back += [(path, "Differs from another file with the same ID.") for _, path in different]
+    if patients:
+        result.link_table = save_link_table(options.project, patients)
+    finish(work, result)
+    return result
+
+
+def save_link_table(project: str, patients: dict[str, tuple[str, str]]) -> Path:
+    """Which code belongs to which patient. Kept on this computer only, never next to the copy."""
+    name = re.sub(r"[^\w-]+", "_", project)
+    path = cache_folder() / f"{name} patients.csv"
+    known = {}
+    if path.exists():
+        with open(path, newline="", encoding="utf-8-sig") as stream:
+            known = {row["code"]: (row["patient ID"], row["name"]) for row in csv.DictReader(stream)}
+    known |= {code: tuple(cell(v) for v in person) for code, person in patients.items()}
+    write_csv(path, ["code", "patient ID", "name"], sorted((c, *p) for c, p in known.items()))
+    path.chmod(0o600)
+    return path

@@ -7,30 +7,26 @@ folder again reads only new or changed files.
 from __future__ import annotations
 
 import hashlib
-import json
 import multiprocessing
 import os
-import sqlite3
 import time
 
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
-from contextlib import closing
-from pathlib import Path
 
-import platformdirs
-
-from clapeg import __version__
-from clapeg.checks import check_library
+from clapeg.check.library import check_library
 from clapeg.config import IGNORED_FILES, IGNORED_FOLDERS
-from clapeg.geometry import arrange
-from clapeg.model import Image, Library, Photo, Series, as_dict
-from clapeg.reader import Record, read_file
+from clapeg.model import Image, Library, Photo, Record
+from clapeg.read.cache import Cache
+from clapeg.read.files import read_file
+from clapeg.read.series import group
 
 Progress = Callable[[int, int], None]
+
 BATCH = 64
+
 WORTH_WORKERS = 1500  # below this, starting processes costs more than it saves
 
 
@@ -160,134 +156,3 @@ def hash_same_size(photos: list[Photo], stop: Callable[[], bool]) -> None:
     with ThreadPoolExecutor(4) as pool:
         for photo, digest in zip(todo, pool.map(lambda p: "" if stop() else file_digest(p.path), todo)):
             photo.digest = digest
-
-
-def group(images: list[Image]) -> list[Series]:
-    """Images with the same series ID form a series; repeated files are set aside as copies."""
-    shared: dict[tuple, dict] = {}  # slices of a series have equal tags: keep one dict, not thousands
-    members: dict[tuple[str, str], list[Image]] = defaultdict(list)
-    for image in images:
-        image.tags = shared.setdefault(tuple(image.tags.items()), image.tags)
-        # Patient is part of the key: a series ID used for two patients must not mix them.
-        members[image.get("SeriesInstanceUID") or os.path.dirname(image.path), image.get("PatientID")].append(image)
-
-    result = []
-    for (uid, _), found in members.items():
-        found.sort(key=lambda i: i.path)
-        seen: dict[str, Image] = {}
-        unique, copies = [], []
-        for image in found:
-            original = seen.get(image.uid) if image.uid else None
-            if original and is_copy(original, image):
-                copies.append(image)
-            else:
-                seen.setdefault(image.uid, image)
-                unique.append(image)
-        series = Series(uid, unique, copies)
-        arrange(series)
-        result.append(series)
-    result.sort(key=lambda s: (s.patient.casefold(), s.get("StudyDate"), series_number(s), s.name.casefold(), s.uid))
-    return result
-
-
-def is_copy(a: Image, b: Image) -> bool:
-    """Equal in everything that was read. Files that differ in any of it are kept, and reported."""
-    return all(getattr(a, name) == getattr(b, name) for name in ("size", "number", "position", "print_", "damaged", "tags"))
-
-
-def series_number(series: Series) -> int:
-    value = series.get("SeriesNumber")
-    return int(value) if value.lstrip("-").isdigit() else 0
-
-
-def same_pixels(a: Image, b: Image) -> bool:
-    """Compare the complete pixels of two files, whatever their headers say."""
-    import pydicom
-
-    try:
-        one, two = (pydicom.dcmread(i.path, specific_tags=["PixelData"], force=True).get("PixelData") for i in (a, b))
-        return one is not None and one == two
-    except Exception:
-        return False
-
-
-# ---------------------------------------------------------------- cache
-
-
-def cache_folder() -> Path:
-    folder = Path(os.environ.get("CLAPEG_HOME") or platformdirs.user_data_dir("clapeg", appauthor=False))
-    folder.mkdir(parents=True, exist_ok=True)
-    try:
-        folder.chmod(0o700)  # it holds patient names: only this user may read it
-    except OSError:
-        pass
-    return folder
-
-
-class Cache:
-    """What was read from one folder, kept in the user's private application folder."""
-
-    def __init__(self, root: str) -> None:
-        name = hashlib.sha256(os.path.normcase(root).encode()).hexdigest()[:16]
-        self.path = cache_folder() / f"{name}.sqlite"
-
-    def open(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.path, timeout=10)
-        self.path.chmod(0o600)
-        if db.execute("PRAGMA user_version").fetchone()[0] != cache_version():
-            db.executescript(f"DROP TABLE IF EXISTS files; VACUUM; PRAGMA user_version={cache_version()}")
-        db.execute("CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, size INT, mtime INT, kind TEXT, data TEXT)")
-        return db
-
-    def load(self, files: dict[str, tuple[int, int]]) -> dict[str, Record]:
-        known: dict[str, Record] = {}
-        if not self.path.exists():
-            return known
-        try:
-            with closing(self.open()) as db:
-                for path, size, mtime, kind, data in db.execute("SELECT * FROM files"):
-                    if files.get(path) == (size, mtime):
-                        known[path] = unpack(kind, data)
-        except (sqlite3.Error, ValueError, TypeError):
-            self.forget()  # a damaged cache is only a slower start
-            return {}
-        return known
-
-    def save(self, fresh, files, photos: list[Photo], complete: bool) -> None:
-        try:
-            with closing(self.open()) as db, db:
-                if complete:
-                    gone = [(p,) for (p,) in db.execute("SELECT path FROM files") if p not in files]
-                    db.executemany("DELETE FROM files WHERE path=?", gone)
-                rows = [(path, *files[path], *pack(record)) for path, record in fresh]
-                known = {path for path, _ in fresh}
-                rows += [(p.path, *files[p.path], *pack(p)) for p in photos if p.digest and p.path not in known]
-                db.executemany("REPLACE INTO files VALUES (?,?,?,?,?)", rows)
-        except sqlite3.Error:
-            pass
-
-    def forget(self) -> None:
-        self.path.unlink(missing_ok=True)
-
-
-def cache_version() -> int:
-    major, minor, patch = (int(n) for n in __version__.split("."))
-    return major * 10000 + minor * 100 + patch
-
-
-def pack(record: Record) -> tuple[str, str]:
-    if isinstance(record, (Image, Photo)):
-        return type(record).__name__, json.dumps(as_dict(record), ensure_ascii=False)
-    return ("broken", json.dumps(record)) if record else ("other", "")
-
-
-def unpack(kind: str, data: str) -> Record:
-    if kind == "other":
-        return None
-    value = json.loads(data)
-    if kind == "Photo":
-        return Photo(**value)
-    if kind == "Image":
-        value["position"] = tuple(value["position"]) if value["position"] else None
-        return Image(**value)
-    return tuple(value)

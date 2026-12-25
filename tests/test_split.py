@@ -8,8 +8,9 @@ import pytest
 
 from PIL import Image as Pillow
 
+from clapeg.learn.cases import PARTS
+from clapeg.learn.split import save_split
 from clapeg.scan import scan
-from clapeg.split import PARTS, save_split
 
 LISTED = "utf-8-sig"
 
@@ -118,7 +119,7 @@ def test_too_few_patients(make_scan, tmp_path):
 
 
 def test_many_images_use_the_short_comparison(monkeypatch):
-    from clapeg.recognise import describe, lookalikes
+    from clapeg.learn.recognise import describe, lookalikes
 
     looks = [describe(texture(i, 96)).astype(np.float32) for i in range(700)]
     small = lookalikes([*looks, *looks[:7]])
@@ -186,7 +187,8 @@ def test_patients_from_a_table(tmp_path):
 
 
 def test_wrong_labels_are_found():
-    from clapeg.recognise import Look, doubtful_labels
+    from clapeg.learn.labels import doubtful_labels
+    from clapeg.learn.recognise import Look
 
     rng = np.random.default_rng(0)
     truth = np.arange(300) % 3

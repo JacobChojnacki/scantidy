@@ -23,12 +23,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )  # fmt: skip
 
+from clapeg.geometry import floats
 from clapeg.gui import theme
 from clapeg.gui.pixels import Loader, load_photo, picture
 from clapeg.gui.strip import SliceStrip
 from clapeg.model import Photo, Series, human_size, nice_date, plural
-from clapeg.pixels import Slice, frames_of, load_slice
-from clapeg.reader import floats
+from clapeg.read.pixels import Slice, frames_of, load_slice
 
 
 def label(text: str = "", role: str = "", wrap: bool = True) -> QLabel:

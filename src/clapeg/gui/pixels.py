@@ -9,7 +9,7 @@ import numpy as np
 from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, Signal
 from PySide6.QtGui import QImage, QImageReader
 
-from clapeg.pixels import Slice
+from clapeg.read.pixels import Slice
 
 
 def picture(piece: Slice, centre: float, width: float) -> QImage:
@@ -37,7 +37,7 @@ def load_photo(path: str, limit: QSize) -> QImage:
     from PIL import Image as Pillow  # HEIC, TIFF and other formats Qt does not know
     from PIL import ImageOps
 
-    import clapeg.reader  # noqa: F401  (registers HEIC)
+    import clapeg.read.photo  # noqa: F401  (registers HEIC)
 
     with Pillow.open(path) as photo:
         photo.draft("RGB", (limit.width(), limit.height()))

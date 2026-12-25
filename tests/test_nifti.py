@@ -4,8 +4,10 @@ import struct
 import numpy as np
 import pytest
 
-from clapeg.export import save_sorted, save_without_details
-from clapeg.nifti import load_slice, patient_from_path
+from clapeg.read.names import patient_from_path
+from clapeg.read.nifti import load_slice
+from clapeg.save.private import save_without_details
+from clapeg.save.sorted import save_sorted
 from clapeg.scan import scan
 
 

@@ -1,0 +1,135 @@
+"""What to know about a dataset before training on it."""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Callable
+from datetime import date
+
+from clapeg import __version__
+from clapeg.learn.cases import PARTS, Case
+from clapeg.learn.recognise import SAME
+from clapeg.model import Library, Photo, Series, plural
+
+
+def remarks(cases: list[Case], pairs: list[tuple[int, int]], altered: int, doubtful: int, skipped: bool) -> list[str]:
+    """Traps in the data, one sentence each."""
+    found = []
+    if count := sum(cases[a].label != cases[b].label for a, b in pairs):
+        text = "pair of equal images has two different labels" if count == 1 else "pairs of equal images have two different labels"
+        found.append(f"{count:,} {text}: probably one of them is wrong. See “equal images.csv”.")
+    if altered:
+        text = "is a turned, mirrored or cropped version" if altered == 1 else "are turned, mirrored or cropped versions"
+        found.append(f"{plural(altered, 'pair')} {text} of the same image, or neighbouring slices.")
+    if doubtful:
+        found.append(
+            f"{plural(doubtful, 'label looks', 'labels look')} doubtful compared with similar images. Check “labels to check.csv”, worst first."
+        )
+    if skipped:
+        found.append("There are too many images to search for turned, mirrored and cropped versions. Only plain copies were searched.")
+    in_training = {c.group for c in cases if c.given == "train"}
+    for part in ("validation", "test"):
+        given = [c for c in cases if c.given == part]
+        leaked = sum(c.group in in_training for c in given)
+        if leaked:
+            found.append(
+                f"The folders already contain a split, and it leaks: {leaked:,} of {len(given):,} in “{part}” "
+                f"({leaked / len(given):.0%}) show a person or image that is also in “train”. Results on it are too good."
+            )
+    found += shortcuts(cases)
+    if missing := sum(not c.patient for c in cases if isinstance(c.item, Series)):
+        found.append(f"{plural(missing, 'series has', 'series have')} no patient ID. Only the study and equal images tie them together.")
+    if pictures := sum(not c.patient and isinstance(c.item, Photo) for c in cases):
+        found.append(
+            f"For {plural(pictures, 'picture')} the patient is unknown, and different slices of one patient cannot be recognised from the image. "
+            "So one patient may be in training and test. Give the patients in a table (--patients), or use the original scans."
+        )
+    largest = Counter(c.group for c in cases).most_common(1)
+    if largest and largest[0][1] > max(20, 0.3 * len(cases)):
+        found.append(
+            f"One group holds {largest[0][1]:,} of {len(cases):,} series or images. Check whether one ID was used for many people."
+        )
+    return found
+
+
+def shortcuts(cases: list[Case]) -> list[str]:
+    """Can a label be guessed without looking at the image? Then a model may learn that and not the disease."""
+    found = []
+    labelled = [c for c in cases if c.label]
+    for name in dict.fromkeys(n for c in labelled for n in c.facts):
+        values = Counter(c.facts.get(name, "") for c in labelled)
+        strongest = (0.0, "")
+        for label in sorted({c.label for c in labelled}):
+            own = [c.facts.get(name, "") for c in labelled if c.label == label]
+            rest = [c.facts.get(name, "") for c in labelled if c.label != label]
+            for value, count in values.items():
+                if count < max(5, 0.05 * len(labelled)):
+                    continue
+                here, there = own.count(value) / len(own), rest.count(value) / len(rest)
+                if abs(here - there) > strongest[0]:
+                    shown = value or "not stored"
+                    text = f"{name.capitalize()} “{shown}”: {here:.0%} of “{label}”, but {there:.0%} of the other labels."
+                    strongest = abs(here - there), text
+        if strongest[0] >= 0.6:
+            found.append(f"{strongest[1]} A model can learn this instead of the disease.")
+    return found
+
+
+def card(library: Library, cases: list[Case], notes: list[str], seed: int, shares: tuple[float, float, float]) -> str:
+    """A dataset card: what the files can tell, and which questions only a person can answer."""
+    parts = [p for p in PARTS if any(c.part == p for c in cases)]
+    lines = ["# Dataset card", "", f"Written by clapeg {__version__} on {date.today()}. It contains no patient names or IDs.", ""]
+
+    def table(head: str, rows: list[tuple[str, Callable[[list[Case]], object]]]) -> None:
+        lines.extend([f"| {head} | {' | '.join(parts)} | all |", "| --- |" + " ---: |" * (len(parts) + 1)])
+        for name, count in rows:
+            values = [count([c for c in cases if c.part == p]) for p in parts] + [count(cases)]
+            lines.append(f"| {name} | {' | '.join(f'{v:,}' for v in values)} |")
+        lines.append("")
+
+    size = [
+        ("Independent groups", lambda cs: len({c.group for c in cs})),
+        ("Patient IDs", lambda cs: len({c.patient for c in cs if c.patient})),
+    ]
+    size += [("Series or pictures", len), ("Image files", lambda cs: sum(len(c.paths) for c in cs))]
+    lines += ["## Size", ""]
+    table("", size)
+    lines += ["## Read this first", "", *([f"- {n}" for n in notes] or ["Nothing conspicuous was found."]), ""]
+    if any(c.label for c in cases):
+        lines += ["## Labels (from the folder names)", ""]
+        labels = sorted({c.label for c in cases})
+        table("Label", [(v, lambda cs, v=v: sum(c.label == v for c in cs)) for v in labels])
+    lines += ["## Composition", "", "Counted in series or pictures. “Not stored” means that nobody can check this for bias.", ""]
+    for name in dict.fromkeys(n for c in cases for n in c.facts):
+        counts = Counter(c.facts.get(name) or "Not stored" for c in cases)
+        top = [v for v, _ in counts.most_common(8)]
+        rows = [(v, lambda cs, v=v, n=name: sum((c.facts.get(n) or "Not stored") == v for c in cs)) for v in top]
+        if len(counts) > len(top):
+            rows.append(
+                (
+                    f"{len(counts) - len(top)} others",
+                    lambda cs, t=set(top), n=name: sum((c.facts.get(n) or "Not stored") not in t for c in cs),
+                )
+            )
+        table(name.capitalize(), rows)
+    problems = Counter(f.code for c in cases for f in c.item.findings if f.level == "problem")
+    if problems:
+        from clapeg.check.library import BRIEF
+
+        lines += [
+            "## Known faults",
+            "",
+            *(f"- {BRIEF.get(k, k.replace('-', ' ').capitalize())}: {n:,}" for k, n in problems.most_common()),
+            "",
+        ]
+    lines += [
+        "## How it was divided", "",
+        f"Shares {' / '.join(f'{100 * s / sum(shares):.0f}' for s in shares)}, seed {seed}. A group is everything tied together by patient ID, "
+        f"name and birth date, study, or equal look (similarity {SAME} or more). Groups are never cut. Label, manufacturer and sex are spread evenly.", "",
+        "## To be answered by you", "",
+        *(f"- {q}" for q in (
+            "What is the data meant for, and what should it not be used for?", "Where does it come from, and who agreed to its use?",
+            "Who made the labels, how, and how often did they agree?", "Which patients were left out, and why?",
+            "Which groups of people are missing or rare?")), "",
+    ]  # fmt: skip
+    return "\n".join(lines)

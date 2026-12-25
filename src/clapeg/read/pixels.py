@@ -1,17 +1,18 @@
-"""Decode DICOM pixels to plain arrays."""
+"""Decode scans to plain arrays, ready to be shown or measured."""
 
 from __future__ import annotations
 
 import warnings
 
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import pydicom
 
 from clapeg.model import Image
-from clapeg.nifti import is_nifti, load_volume
-from clapeg.nifti import load_slice as load_nifti_slice
+from clapeg.read.nifti import is_nifti, load_volume
+from clapeg.read.nifti import load_slice as load_nifti_slice
 
 
 @dataclass(slots=True)
@@ -81,3 +82,13 @@ def first_number(value: object) -> float | None:
 def frames_of(images: list[Image]) -> list[tuple[str, int]]:
     """(file, frame) for everything that can be shown."""
     return [(i.path, f) for i in images if i.get("Rows") for f in range(int(i.get("NumberOfFrames") or 1))]
+
+
+def extract_image_statistics(image: np.ndarray) -> dict[str, Any]:
+    """Smallest, largest and mean value, and standard deviation."""
+    return {
+        "img_min": np.min(image).item(),
+        "img_max": np.max(image).item(),
+        "img_mean": float(np.mean(image, dtype=np.float64)),
+        "img_std": float(np.std(image, dtype=np.float64)),
+    }

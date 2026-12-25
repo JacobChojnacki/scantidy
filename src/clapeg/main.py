@@ -88,8 +88,11 @@ def main(arguments: list[str] | None = None) -> int:
 
 
 def command_line(options: argparse.Namespace) -> int:
-    from clapeg import export
-    from clapeg.scan import Cache, scan
+    from clapeg.read.cache import Cache
+    from clapeg.save.private import save_without_details
+    from clapeg.save.sorted import save_sorted
+    from clapeg.save.tables import save_image_table, save_photo_table, save_series_table
+    from clapeg.scan import scan
 
     if options.command == "forget":
         import os
@@ -112,16 +115,16 @@ def command_line(options: argparse.Namespace) -> int:
 
     if options.command == "table":
         if options.photos:
-            export.save_photo_table(photos, options.to)
+            save_photo_table(photos, options.to)
         elif options.images or options.statistics:
-            export.save_image_table(series, options.to, options.statistics, show_progress)
+            save_image_table(series, options.to, options.statistics, show_progress)
         else:
-            export.save_series_table(series, options.to)
+            save_series_table(series, options.to)
         print(f"Saved {options.to}")
         return 0
 
     if options.command == "split":
-        from clapeg.split import save_split
+        from clapeg.learn.split import save_split
 
         if min(options.shares) < 0 or not options.shares[0]:
             raise ValueError("Shares must be positive numbers.")
@@ -145,12 +148,12 @@ def command_line(options: argparse.Namespace) -> int:
         return 0
 
     if options.command == "copy":
-        result = export.save_sorted(library, series, photos, options.to, show_progress)
+        result = save_sorted(library, series, photos, options.to, show_progress)
     else:
-        from clapeg.deid import Options
+        from clapeg.clean.header import Options
 
         chosen = Options(options.research, options.project, not options.keep_faces)
-        result = export.save_without_details(library, series, photos, options.to, chosen, show_progress)
+        result = save_without_details(library, series, photos, options.to, chosen, show_progress)
     print(f"{plural(result.saved, 'file')} saved in {result.folder}")
     for text in result.changed:
         print(text)

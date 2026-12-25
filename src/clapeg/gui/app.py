@@ -35,7 +35,8 @@ from clapeg.gui.lists import PhotoList, SeriesTable
 from clapeg.gui.save import SaveDialog
 from clapeg.gui.work import Work
 from clapeg.model import Library, matches, plural
-from clapeg.scan import Cache, scan
+from clapeg.read.cache import Cache
+from clapeg.scan import scan
 
 
 class Start(QWidget):

@@ -6,7 +6,13 @@ from collections import Counter
 from statistics import median
 
 from clapeg.model import Image, Series
-from clapeg.reader import floats
+
+
+def floats(value: str) -> list[float]:
+    try:
+        return [float(v) for v in value.split("\\")] if value else []
+    except ValueError:
+        return []
 
 
 def normal_of(image: Image) -> tuple[float, float, float] | None:

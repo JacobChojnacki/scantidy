@@ -20,11 +20,20 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from PIL import Image as Pillow
+
+from clapeg.read.pixels import load_slice
+
 SAME = 0.97  # an altered copy scores 0.979 or more in 99 % of cases (JPEG 50, 60 % size, window, gamma, noise)
+
 SIDE = 48
+
 POINTS = 120  # points per image
+
 TIED = 20  # this many points in the same arrangement: same image or neighbouring slice, keep together
+
 EQUAL = 40  # this many: surely the same image
+
 MOST = 20000  # above this many images the search for points would take too long
 
 
@@ -39,10 +48,7 @@ class Look:
 
 def look(job: tuple[str, list]) -> Look | None:
     """Runs in a worker process. `job` is ("scan", [(file, frame), ...]) or ("photo", [file])."""
-    from PIL import Image as Pillow
     from PIL import ImageOps
-
-    from clapeg.pixels import load_slice
 
     kind, places = job
     images = []
@@ -76,7 +82,6 @@ def limits(values: np.ndarray) -> tuple[float, float]:
 
 def describe(values: np.ndarray) -> np.ndarray:
     """What an image looks like, without brightness, contrast and slow shading."""
-    from PIL import Image as Pillow
 
     values = values.astype(np.float32)
     low, high = limits(values)
@@ -106,9 +111,6 @@ def find_points(grey: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         return np.zeros((0, 2), np.float32), np.zeros((0, 128), np.uint8)
     numbers = np.sqrt(numbers[:POINTS] / np.maximum(numbers[:POINTS].sum(axis=1, keepdims=True), 1e-6))  # RootSIFT
     return np.float32([p.pt for p in points[:POINTS]]), np.minimum(255, numbers * 512).astype(np.uint8)
-
-
-# ---------------------------------------------------------------- pairs
 
 
 def find_equal(
@@ -190,9 +192,6 @@ def lookalikes(looks: list[np.ndarray | None]) -> list[tuple[int, int]]:
     return pairs
 
 
-# ---------------------------------------------------------------- labels
-
-
 def outline(values: np.ndarray) -> np.ndarray:
     """Directions of edges in 8 x 8 fields, and the image in 24 x 24 points."""
     import cv2
@@ -208,45 +207,3 @@ def outline(values: np.ndarray) -> np.ndarray:
     around = cv2.blur((fields**2).sum(axis=0), (3, 3))
     small = cv2.resize(grey, (24, 24), interpolation=cv2.INTER_AREA).astype(np.float32) / 255
     return np.concatenate([(fields / np.sqrt(around + 1e-4)).ravel(), small.ravel()]).astype(np.float32)
-
-
-def doubtful_labels(looks: list[Look | None], labels: list[str], groups: list[int], doubt: float = 0.4) -> list[tuple[int, str, float]]:
-    """(index, label it looks like, how doubtful) for images whose label does not fit, worst first.
-
-    A small model learns the labels from other groups and then judges each image it has not seen (kernel ridge
-    regression, five parts, three times). In a test with 5 % wrong labels on 3,264 brain MRI slices it found 73 %
-    of them, and 63 % of what it reported was wrong. If the labels cannot be learned at all, it stays silent.
-    """
-    use = [i for i, v in enumerate(looks) if v is not None and labels[i]]
-    names = sorted({labels[i] for i in use})
-    own_groups = {name: len({groups[i] for i in use if labels[i] == name}) for name in names}
-    if not 2 <= len(names) <= 20 or len(use) < 100 or min(own_groups.values()) < 10:
-        return []
-    features = np.stack([looks[i].shape for i in use]).astype(np.float64)
-    features -= features.mean(axis=0)
-    given = np.array([names.index(labels[i]) for i in use])
-    where = np.array([groups[i] for i in use])
-    wanted = np.eye(len(names))[given]
-    share = wanted.mean(axis=0)
-    score = np.zeros_like(wanted)
-    for turn in range(3):
-        rng = np.random.default_rng(turn)
-        part_of = dict(zip(rng.permutation(np.unique(where)).tolist(), np.arange(len(np.unique(where))) % 5))
-        part = np.array([part_of[g] for g in where])
-        for p in range(5):
-            train, judged = np.nonzero(part != p)[0], np.nonzero(part == p)[0]
-            base = train if len(train) <= 3000 else rng.choice(train, 3000, replace=False)
-            scale = 2 / np.median(squared(features[base[:500]], features[base[:500]]))
-            inner = np.exp(-scale * squared(features[base], features[base])) + 0.3 * np.eye(len(base))
-            weights = np.linalg.solve(inner, wanted[base] - share)
-            score[judged] += (share + np.exp(-scale * squared(features[judged], features[base])) @ weights) / 3
-    best = score.argmax(axis=1)
-    if (best == given).mean() < share.max() + 0.5 * (1 - share.max()):
-        return []  # these labels do not show in the image, or not to a small model: any suspicion would be a guess
-    lead = score.max(axis=1) - score[np.arange(len(given)), given]
-    found = [(use[i], names[best[i]], float(lead[i])) for i in np.argsort(-lead) if lead[i] > doubt]
-    return found
-
-
-def squared(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    return np.maximum(0, (a**2).sum(axis=1)[:, None] + (b**2).sum(axis=1)[None] - 2 * a @ b.T)

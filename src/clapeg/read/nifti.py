@@ -4,22 +4,21 @@ from __future__ import annotations
 
 import gzip
 import os
-import re
 import struct
 import zlib
 
 from functools import lru_cache
-from pathlib import Path
 
 import numpy as np
 
 from clapeg.model import Image
+from clapeg.read.names import patient_from_path, series_name
 
 NAMES = (".nii", ".nii.gz")
+
 TYPES = {
     2: "u1", 4: "i2", 8: "i4", 16: "f4", 64: "f8", 256: "i1", 512: "u2", 768: "u4", 1024: "i8", 1280: "u8",
 }  # fmt: skip
-CONTRASTS = r"t1|t1w|t1c|t1ce|t1gd|t1n|t2|t2w|t2f|flair|adc|dwi|swi|asl|pd|bold|seg|mask|label|labels|ct|pet"
 
 
 def is_nifti(path: str) -> bool:
@@ -135,40 +134,6 @@ def read_nifti(path: str, root: str = "") -> Image:
     return Image(path, size, "", None, None, {k: v for k, v in tags.items() if v}, print_, damaged)
 
 
-def stem(path: str) -> str:
-    return re.sub(r"(?i)(\.nii)?(\.[a-z0-9]+)?$", "", os.path.basename(path)) if "." in os.path.basename(path) else os.path.basename(path)
-
-
-def patient_from_path(path: str) -> str:
-    """The patient, if a folder or file name states it clearly. A guess is worse than nothing, so only sure patterns count."""
-    parts = Path(path).parts
-    name = stem(path)
-    for text in (name, *reversed(parts[:-1])):
-        for pattern in (
-            r"(?<![A-Za-z0-9])sub-[A-Za-z0-9]+",  # BIDS
-            r"TCGA[-_][A-Z0-9]{2}[-_][A-Z0-9]{4}(?![A-Za-z0-9])",
-            r"(?<![A-Za-z0-9])CPTAC[-_][A-Za-z0-9]+|(?<![A-Za-z0-9])C3[LN][-_]\d{5}",
-            r"(?i)(?<![A-Za-z])(?:patient|subject|case|pat|subj)[-_ ]?\d+",
-            r"BraTS[A-Za-z0-9]*[-_](?:[A-Za-z]+[-_])*\d{3,}(?:-\d{3})?",
-        ):
-            if found := re.search(pattern, text):
-                return found[0].replace("_", "-").upper() if found[0].startswith("TCGA") else found[0]
-    parent = parts[-2] if len(parts) > 1 else ""
-    if len(parent) >= 3 and any(c.isdigit() for c in parent) and name.casefold().startswith(parent.casefold()):
-        return parent
-    return ""
-
-
-def series_name(path: str, patient: str) -> str:
-    name = stem(path)
-    if patient and name.casefold().startswith(patient.casefold()):
-        name = name[len(patient) :].strip("-_ .") or name
-    return name
-
-
-# ---------------------------------------------------------------- voxels
-
-
 @lru_cache(maxsize=2)
 def _volume(path: str, changed: int) -> tuple[np.ndarray, Header]:
     with open_file(path) as stream:
@@ -198,50 +163,8 @@ def load_slice(path: str, index: int) -> tuple[np.ndarray, float]:
     return np.nan_to_num(values), header.zooms[front] / header.zooms[right]
 
 
-def clean_nifti(source: str, alignment=None) -> bytes:
-    """The volume without free text, extensions and, if wanted, without the face. Voxels and position stay."""
-    with open_file(source) as stream:
-        data = bytearray(stream.read())
-    header = Header(bytes(data[:544]))
-    texts = ((4, 32), (148, 104), (328, 16)) if header.size == 348 else ((240, 104), (508, 16))
-    for at, length in texts:  # data_type and db_name, descrip and aux_file, intent_name
-        data[at : at + length] = b"\0" * length
-    end = 348 if header.size == 348 else 540
-    data[end : header.offset] = b"\0" * (header.offset - end)  # header extensions can hold anything
-    del data[header.offset + int(np.prod(header.shape)) * header.voxel_bytes :]
-    if alignment is not None and not alignment.brain_only:
-        remove_face(data, header, alignment)
-    return gzip.compress(bytes(data), 6, mtime=0)
-
-
 def scan_geometry(header: Header) -> tuple[list, list, list]:
     """Origin, spacing and direction as ITK expects them (LPS)."""
     affine = np.diag([-1, -1, 1, 1]) @ header.affine
     spacing = np.maximum(np.linalg.norm(affine[:3, :3], axis=0), 1e-6)
     return affine[:3, 3].tolist(), spacing.tolist(), (affine[:3, :3] / spacing).ravel().tolist()
-
-
-def remove_face(data: bytearray, header: Header, alignment) -> None:
-    from clapeg.visible import face_in_slice
-
-    voxels = np.frombuffer(data, np.dtype(header.order + TYPES[header.code]), int(np.prod(header.shape)), header.offset)
-    voxels = voxels.reshape(header.shape, order="F")
-    affine = np.diag([-1, -1, 1, 1]) @ header.affine
-    empty = voxels[..., 0].min() if voxels.ndim > 3 else voxels.min()
-    for k in range(header.shape[2]):
-        start = affine[:3, 2] * k + affine[:3, 3]
-        face = face_in_slice(alignment, start, affine[:3, 1], affine[:3, 0], header.shape[:2])  # rows: first axis
-        voxels[:, :, k][face] = empty
-
-
-__all__ = [
-    "CONTRASTS",
-    "Header",
-    "clean_nifti",
-    "is_nifti",
-    "load_slice",
-    "load_volume",
-    "patient_from_path",
-    "read_nifti",
-    "scan_geometry",
-]
