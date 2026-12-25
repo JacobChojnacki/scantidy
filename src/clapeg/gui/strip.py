@@ -92,6 +92,7 @@ class SliceStrip(QWidget):
             painter.fillRect(QRectF(1 + self.share() * (area.width() - 3), 4, 3, self.height() - 8), QColor(theme.current().ink))
         if self.hasFocus():
             painter.setPen(QColor(theme.current().accent))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
 
     def mousePressEvent(self, event) -> None:

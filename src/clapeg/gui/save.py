@@ -4,21 +4,21 @@ from __future__ import annotations
 
 import os
 
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QStandardPaths, Qt, QUrl
+from PySide6.QtCore import QSettings, QStandardPaths, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
-    QComboBox,
     QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QLabel,
     QProgressBar,
-    QPushButton,
     QRadioButton,
     QSizePolicy,
     QStackedWidget,
@@ -26,56 +26,75 @@ from PySide6.QtWidgets import (
     QWidget,
 )  # fmt: skip
 
-from clapeg.gui.details import label
+from clapeg.clean.header import Options
+from clapeg.gui.basics import DropDown, button, label
 from clapeg.gui.work import Work
+from clapeg.learn.split import save_split
 from clapeg.model import Library, Photo, Series, human_size, plural
 from clapeg.save.files import Result, new_folder
-from clapeg.save.private import save_without_details  # fmt: skip
+from clapeg.save.private import save_without_details
 from clapeg.save.sorted import save_sorted
-from clapeg.save.tables import held_back_table, save_photo_table, save_series_table
+from clapeg.save.tables import held_back_table, save_photo_table, save_series_table, save_structure_table
+from clapeg.save.volumes import save_volumes
 
-SORTED, PRIVATE, TABLE, SPLIT = range(4)
+Scope = tuple[str, list[Series], list[Photo]]
+SORTED, PRIVATE, VOLUMES, SPLIT, TABLE = range(5)
+
+
+@dataclass(frozen=True)
+class Kind:
+    title: str
+    text: str
+    action: str
+    doing: str = "Saving"
+
+
 KINDS = [
-    (
-        "Sorted copy",
-        "Folders by type, patient, study and series. Every file is compared with the original after copying.",
-        "Save sorted copy",
-    ),
-    (
+    Kind("Sorted copy", "To keep. Folders by type, patient and study; every file is compared with the original.", "Save sorted copy"),
+    Kind(
         "Copy without patient details",
-        "For sharing. Removes names, IDs, dates, hospital, location, and writing inside ultrasound images.",
+        "To share. Removes names, IDs, dates, hospital, place, slide labels, and writing inside images.",
         "Save copy for sharing",
+        "Cleaning",
     ),
-    ("Table", "Two CSV files for Excel, R or Python: all series and all photos, with the problems found.", "Save table"),
-    (
-        "Split for machine learning",
-        "Training, validation and test. Everything from one patient, and equal images, stay in one part. With a dataset card.",
+    Kind(
+        "Volumes for research",
+        "To train or measure. Each scan as one NIfTI file, segmentations on the same grid, patients as codes.",
+        "Save volumes",
+        "Building volume",
+    ),
+    Kind(
+        "Split into training, validation and test",
+        "To test a model honestly. One patient, and equal images, always stay in one part.",
         "Save split",
+        "Comparing",
     ),
+    Kind("Table", "To count. CSV files for Excel, R or Python: scans, marked structures and photos, with all problems.", "Save table"),
 ]
 
 
 def save_table(library: Library, series: list[Series], photos: list[Photo], parent: str, progress, stop) -> Result:
     folder = new_folder(parent, f"clapeg table {date.today()}")
     folder.mkdir()
-    if series:
-        save_series_table(series, folder / "series.csv")
-    if photos:
-        save_photo_table(photos, folder / "photos.csv")
-    return Result(folder, saved=bool(series) + bool(photos))
+    tables = {"series.csv": (save_series_table, series), "photos.csv": (save_photo_table, photos)}
+    tables["structures.csv"] = save_structure_table, [s for s in series if s.is_mask]
+    used = {name: (save, items) for name, (save, items) in tables.items() if items}
+    for name, (save, items) in used.items():
+        save(items, folder / name)
+    return Result(folder, saved=len(used))
 
 
 class SaveDialog(QDialog):
-    def __init__(
-        self, library: Library, scopes: list[tuple[str, list[Series], list[Photo]]], parent: QWidget | None = None, pictures: bool = False
-    ) -> None:
+    look_at = Signal(str)  # the folder of the copy, to be opened in the window
+
+    def __init__(self, library: Library, scopes: list[Scope], parent: QWidget | None = None, pictures: bool = False) -> None:
         super().__init__(parent)
         self.pictures = pictures  # the photo list was in front
         self.setWindowTitle("Save a copy")
-        self.setMinimumWidth(560)
+        self.setMinimumWidth(600)
         self.library, self.scopes = library, scopes
         self.work: Work | None = None
-        self.result_: Result | None = None
+        self.outcome: Result | None = None
         self.pages = QStackedWidget()
         self.pages.addWidget(self.build_choice())
         self.pages.addWidget(self.build_progress())
@@ -88,25 +107,12 @@ class SaveDialog(QDialog):
     def build_choice(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setSpacing(10)
+        layout.setSpacing(8)
         self.kinds = QButtonGroup(self)
-        self.frames: list[QFrame] = []
-        for number, (title, text, _) in enumerate(KINDS):
-            frame = QFrame()
-            frame.setObjectName("choice")
-            inside = QVBoxLayout(frame)
-            inside.setContentsMargins(14, 11, 14, 12)
-            inside.setSpacing(4)
-            button = QRadioButton(title)
-            button.setProperty("role", "choice")
-            button.setAccessibleDescription(text)
-            self.kinds.addButton(button, number)
-            inside.addWidget(button)
-            explained = label(text, "quiet")
-            explained.setContentsMargins(26, 0, 0, 0)
-            inside.addWidget(explained)
-            frame.mousePressEvent = lambda event, b=button: b.setChecked(True)
-            frame.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        self.frames: list[Choice] = []
+        for number, kind in enumerate(KINDS):
+            frame = Choice(kind)
+            self.kinds.addButton(frame.radio, number)
             layout.addWidget(frame)
             self.frames.append(frame)
 
@@ -118,35 +124,30 @@ class SaveDialog(QDialog):
         self.faces = QCheckBox("Hide faces")
         self.faces.setChecked(True)
         self.faces_text = label("Removes the face from head scans and covers faces in photos. The brain stays untouched.", "quiet")
-        extra = self.frames[PRIVATE].layout()
         self.extra = QWidget()
         inside = QVBoxLayout(self.extra)
-        inside.setContentsMargins(26, 8, 0, 0)
+        inside.setContentsMargins(26, 6, 0, 0)
         inside.setSpacing(3)
         for box, text in ((self.research, self.research_text), (self.faces, self.faces_text)):
             inside.addWidget(box)
-            text.setContentsMargins(26, 0, 0, 6)
+            text.setContentsMargins(26, 0, 0, 4)
             inside.addWidget(text)
-        extra.addWidget(self.extra)
 
         row = QHBoxLayout()
-        self.scope = QComboBox()
+        self.scope = DropDown()
         self.scope.addItems([name for name, _, _ in self.scopes])
         self.scope.setVisible(len(self.scopes) > 1)
         self.scope.setCurrentIndex(len(self.scopes) - 1)
         self.scope.setAccessibleName("What to save")
-        self.size = label("", "quiet", wrap=False)
+        self.amount = label("", "quiet", wrap=False)
         self.error = label("", "problem")
         self.error.hide()
-        cancel, self.go = QPushButton("Cancel"), QPushButton()
-        self.go.setProperty("role", "main")
+        self.go = button("", "main", self.start)
         self.go.setDefault(True)
-        cancel.clicked.connect(self.reject)
-        self.go.clicked.connect(self.start)
         row.addWidget(self.scope)
-        row.addWidget(self.size)
+        row.addWidget(self.amount)
         row.addStretch()
-        row.addWidget(cancel)
+        row.addWidget(button("Cancel", action=self.reject))
         row.addWidget(self.go)
         layout.addStretch()
         layout.addSpacing(4)
@@ -161,16 +162,23 @@ class SaveDialog(QDialog):
         kind = self.kinds.checkedId()
         _, series, photos = self.scopes[self.scope.currentIndex()]
         for number, frame in enumerate(self.frames):
-            frame.setProperty("on", number == kind)
-            frame.style().unpolish(frame)
-            frame.style().polish(frame)
-        self.extra.setVisible(kind == PRIVATE)
+            frame.mark(number == kind)
+        if kind in (PRIVATE, VOLUMES):
+            self.frames[kind].inside.addWidget(self.extra)  # the same two questions for both
+        self.extra.setVisible(kind in (PRIVATE, VOLUMES))
         for widget in (self.research, self.research_text):
-            widget.setVisible(bool(series))
+            widget.setVisible(bool(series) and kind == PRIVATE)
         size = sum(s.size for s in series) + sum(p.size for p in photos)
-        self.size.setText("" if kind in (TABLE, SPLIT) else human_size(size))
-        self.go.setText(KINDS[kind][2])
-        self.go.setEnabled(bool(series or photos))
+        self.amount.setText("" if kind in (TABLE, SPLIT, VOLUMES) else human_size(size))
+        self.go.setText(KINDS[kind].action)
+        self.go.setEnabled(bool(series or (photos and kind != VOLUMES)))
+        QTimer.singleShot(0, self.fit)
+
+    def fit(self) -> None:
+        """As tall as the text needs. Its height is known only after it was laid out."""
+        for text in self.pages.widget(0).findChildren(QLabel):
+            if text.isVisible() and text.wordWrap():
+                text.setMinimumHeight(text.heightForWidth(text.width()))
         self.adjustSize()
 
     def start(self) -> None:
@@ -185,17 +193,14 @@ class SaveDialog(QDialog):
     def save_to(self, parent: str) -> None:
         kind = self.kinds.checkedId()
         _, series, photos = self.scopes[self.scope.currentIndex()]
+        what = (self.library, series, photos, parent)
         if kind == SPLIT:
-            from clapeg.learn.split import save_split
-
-            self.work = Work(save_split, self.library, series, photos, parent, pictures=self.pictures)
-        elif kind == PRIVATE:
-            from clapeg.clean.header import Options
-
-            options = Options(research=self.research.isChecked(), hide_faces=self.faces.isChecked())
-            self.work = Work(save_without_details, self.library, series, photos, parent, options=options)
+            self.work = Work(save_split, *what, pictures=self.pictures)
+        elif kind in (PRIVATE, VOLUMES):
+            options = Options(research=kind == VOLUMES or self.research.isChecked(), hide_faces=self.faces.isChecked())
+            self.work = Work(save_without_details if kind == PRIVATE else save_volumes, *what, options=options)
         else:
-            self.work = Work(save_sorted if kind == SORTED else save_table, self.library, series, photos, parent)
+            self.work = Work(save_sorted if kind == SORTED else save_table, *what)
         self.work.progress.connect(self.show_progress)
         self.work.done.connect(self.show_result)
         self.work.failed.connect(self.show_error)
@@ -214,20 +219,20 @@ class SaveDialog(QDialog):
         self.saying = label("", "heading")
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)
-        self.stop = QPushButton("Stop")
-        self.stop.clicked.connect(lambda: self.work and self.work.end())
         layout.addWidget(self.saying)
         layout.addWidget(self.bar)
-        layout.addWidget(self.stop, 0, Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(button("Stop", action=self.stop), 0, Qt.AlignmentFlag.AlignLeft)
         layout.addStretch()
         return page
+
+    def stop(self) -> None:
+        if self.work:
+            self.work.end()
 
     def show_progress(self, done: int, total: int) -> None:
         self.bar.setRange(0, total)
         self.bar.setValue(done)
-        self.saying.setText(
-            f"{'Comparing' if self.kinds.checkedId() == SPLIT else 'Saving'} {done:,} of {total:,}" if total else "Preparing"
-        )
+        self.saying.setText(f"{KINDS[self.kinds.checkedId()].doing} {done:,} of {total:,}" if total else "Preparing")
 
     def show_error(self, text: str) -> None:
         self.error.setText(text)
@@ -244,47 +249,34 @@ class SaveDialog(QDialog):
         self.summary = label()
         self.reasons = label("", "note")
         self.advice = label("", "quiet")
-        self.show_held, self.show_links, self.open = (
-            QPushButton("List of these files"),
-            QPushButton("Show the code list"),
-            QPushButton("Show in folder"),
-        )
-        for button in (self.show_held, self.show_links):
-            button.setProperty("role", "link")
-        close = QPushButton("Done")
-        close.setProperty("role", "main")
-        close.clicked.connect(self.accept)
-        self.open.clicked.connect(lambda: open_path(self.result_.folder))
-        self.show_links.clicked.connect(lambda: open_path(self.result_.link_table))
-        self.show_held.clicked.connect(self.open_held)
-        row = QHBoxLayout()
-        row.addStretch()
-        row.addWidget(self.open)
-        row.addWidget(close)
+        self.show_held = button("List of these files", "link", self.open_held)
+        self.show_links = button("Show the code list", "link", lambda: self.outcome and open_path(self.outcome.link_table))
+        self.look = button("Look through the copy", "main", self.look_through)
+        self.close_ = button("Done", action=self.accept)
         left = Qt.AlignmentFlag.AlignLeft
-        for widget, align in (
-            (self.headline, None),
-            (self.summary, None),
-            (self.reasons, None),
-            (self.show_held, left),
-            (self.advice, None),
-            (self.show_links, left),
-        ):
-            layout.addWidget(widget, 0, align) if align else layout.addWidget(widget)
+        for widget in (self.headline, self.summary, self.reasons):
+            layout.addWidget(widget)
+        layout.addWidget(self.show_held, 0, left)
+        layout.addWidget(self.advice)
+        layout.addWidget(self.show_links, 0, left)
         layout.addStretch()
+        row = QHBoxLayout()
+        row.addWidget(button("Show in folder", action=lambda: self.outcome and open_path(self.outcome.folder)))
+        row.addStretch()
+        row.addWidget(self.close_)
+        row.addWidget(self.look)
         layout.addLayout(row)
         return page
 
     def show_result(self, result: Result) -> None:
-        self.result_ = result
+        self.outcome = result
         kind = self.kinds.checkedId()
         self.headline.setText("Stopped" if result.stopped else "Saved" if result.saved else "Nothing was saved")
-        checked = " Each one was compared with the original." if kind == SORTED and result.saved else ""
-        self.summary.setText(f"{plural(result.saved, 'file')} in “{result.folder.name}”.{checked}")
+        text, lines = f"{plural(result.saved, 'file')} in “{result.folder.name}”.", list(result.changed)
+        if kind == SORTED and result.saved:
+            text += " Each one was compared with the original."
         if result.left_out:
-            copies = plural(len(result.left_out), "exact copy was", "exact copies were")
-            self.summary.setText(f"{self.summary.text()} {copies} left out.")
-        lines = list(result.changed)
+            text += f" {plural(len(result.left_out), 'exact copy was', 'exact copies were')} left out."
         for files, one, many in (
             (result.held_back, "file was held back", "files were held back"),
             (result.failed, "file could not be saved", "files could not be saved"),
@@ -294,8 +286,8 @@ class SaveDialog(QDialog):
                 lines += [f"  {reason}" for reason in dict.fromkeys(reason for _, reason in files)][:4]
         if result.counts:
             parts = [f"{name}: {count:,} from {plural(groups, 'independent group')}" for name, (groups, count) in result.counts.items()]
-            self.summary.setText("\n".join(["In “" + result.folder.name + "”:", *(p.capitalize() for p in parts)]))
-            lines = result.notes
+            text, lines = "\n".join([f"In “{result.folder.name}”:", *(p.capitalize() for p in parts)]), result.notes
+        self.summary.setText(text)
         self.reasons.setText(("\n\n" if result.counts else "\n").join(lines))
         self.reasons.setVisible(bool(lines))
         self.show_held.setVisible(bool(result.held_back or result.failed))
@@ -303,17 +295,24 @@ class SaveDialog(QDialog):
             "Before you share it, look through the images yourself: no program finds every name and every face. "
             "The list that links codes to patients stays on this computer."
         )
-        self.advice.setVisible(kind == PRIVATE)
+        self.advice.setVisible(kind in (PRIVATE, VOLUMES))
         self.show_links.setVisible(result.link_table is not None)
+        self.look.setVisible(kind in (PRIVATE, VOLUMES) and result.saved > 0)
         self.pages.setCurrentIndex(2)
+
+    def look_through(self) -> None:
+        if self.outcome:
+            self.accept()
+            self.look_at.emit(str(self.outcome.folder))
 
     def open_held(self) -> None:
         """Contains original paths, so it is stored with the private data and not in the copy."""
         from clapeg.read.cache import cache_folder
 
-        path = cache_folder() / "held back.csv"
-        held_back_table(self.result_, path)
-        open_path(path)
+        if self.outcome:
+            path = cache_folder() / "held back.csv"
+            held_back_table(self.outcome, path)
+            open_path(path)
 
     def reject(self) -> None:
         if self.work and self.work.isRunning():
@@ -322,5 +321,33 @@ class SaveDialog(QDialog):
             super().reject()
 
 
-def open_path(path: Path) -> None:
-    QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+class Choice(QFrame):
+    """One kind of copy. The whole card can be clicked."""
+
+    def __init__(self, kind: Kind) -> None:
+        super().__init__()
+        self.setObjectName("choice")
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        self.inside = QVBoxLayout(self)
+        self.inside.setContentsMargins(14, 9, 14, 10)
+        self.inside.setSpacing(2)
+        self.radio = QRadioButton(kind.title)
+        self.radio.setProperty("role", "choice")
+        self.radio.setAccessibleDescription(kind.text)
+        self.inside.addWidget(self.radio)
+        explained = label(kind.text, "quiet")
+        explained.setContentsMargins(26, 0, 0, 0)
+        self.inside.addWidget(explained)
+
+    def mousePressEvent(self, event) -> None:
+        self.radio.setChecked(True)
+
+    def mark(self, on: bool) -> None:
+        self.setProperty("on", on)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+
+def open_path(path: Path | None) -> None:
+    if path:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))

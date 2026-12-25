@@ -5,15 +5,10 @@ from __future__ import annotations
 import os
 import sys
 
-from collections import Counter
-
 from PySide6.QtCore import QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
-    QButtonGroup,
-    QComboBox,
-    QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -30,11 +25,13 @@ from PySide6.QtWidgets import (
 
 from clapeg.drives import removable_drives
 from clapeg.gui import theme
-from clapeg.gui.details import Details, label
+from clapeg.gui.basics import button, empty, label
+from clapeg.gui.details import Details
 from clapeg.gui.lists import PhotoList, SeriesTable
-from clapeg.gui.save import SaveDialog
+from clapeg.gui.save import SaveDialog, Scope
+from clapeg.gui.sidebar import PHOTOS, UNREADABLE, Filter, Sidebar
 from clapeg.gui.work import Work
-from clapeg.model import Library, matches, plural
+from clapeg.model import Library, Photo, matches, plural
 from clapeg.read.cache import Cache
 from clapeg.scan import scan
 
@@ -54,11 +51,13 @@ class Start(QWidget):
         centre = Qt.AlignmentFlag.AlignCenter
         title = label("Drop a folder here", "title")
         title.setAlignment(centre)
-        text = label("Scans and photos in it are found, sorted and checked.\nThe folder itself is never changed.", "quiet", wrap=False)
+        text = label(
+            "Scans, segmentations, microscope slides and photos in it are found and checked.\nThe folder itself is never changed.",
+            "quiet",
+            wrap=False,
+        )
         text.setAlignment(centre)
-        choose = QPushButton("Choose a folder")
-        choose.setProperty("role", "main")
-        choose.clicked.connect(self.choose)
+        choose = button("Choose a folder", "main", self.choose)
         self.error = label("", "problem")
         self.error.setAlignment(centre)
         self.error.hide()
@@ -98,18 +97,14 @@ class Start(QWidget):
         if places == self.shown:
             return
         self.shown = places
-        while self.places.count():
-            self.places.takeAt(0).widget().deleteLater()
+        empty(self.places)
         for text, path in places[:6]:
-            button = QPushButton(text)
-            button.setToolTip(path)
-            button.clicked.connect(lambda _=False, p=path: self.chosen.emit(p))
-            self.places.addWidget(button)
+            place = button(text, action=lambda p=path: self.chosen.emit(p))
+            place.setToolTip(path)
+            self.places.addWidget(place)
         if recent:
-            forget = QPushButton("Forget these folders")
-            forget.setProperty("role", "link")
+            forget = button("Forget these folders", "link", self.forget)
             forget.setToolTip("Deletes everything clapeg remembers about them. The folders themselves stay as they are.")
-            forget.clicked.connect(self.forget)
             self.places.addWidget(forget, 0, Qt.AlignmentFlag.AlignHCenter)
 
     def forget(self) -> None:
@@ -165,212 +160,179 @@ class Reading(QWidget):
 
 
 class Found(QWidget):
-    """What was found: two lists, one search box, one picture."""
+    """What was found: what to show on the left, the list in the middle, the picture on the right."""
+
+    look_at = Signal(str)  # open another folder: the copy that was just saved
 
     def __init__(self) -> None:
         super().__init__()
         self.library = Library("")
+        self.texts: dict[int, str] = {}
+        self.filter: Filter | None = None
         self.summary = label("", wrap=False)
-        self.unreadable = QPushButton()
-        self.unreadable.setProperty("role", "link")
-        self.unreadable.clicked.connect(self.list_unreadable)
-        self.back = QPushButton("Other folder")
-        self.save = QPushButton("Save a copy")
-        self.save.setProperty("role", "main")
-        self.save.clicked.connect(self.open_save)
-
-        self.tabs = QButtonGroup(self)
-        self.scans_tab, self.photos_tab = QPushButton(), QPushButton()
-        for number, tab in enumerate((self.scans_tab, self.photos_tab)):
-            tab.setProperty("role", "tab")
-            tab.setCheckable(True)
-            self.tabs.addButton(tab, number)
-        self.tabs.idClicked.connect(self.show_tab)
-
+        self.back = button("Other folder")
+        self.save = button("Save a copy", "main", self.open_save)
+        self.sidebar = Sidebar()
+        self.sidebar.chosen.connect(self.show_filter)
         self.search = QLineEdit()
         self.search.setClearButtonEnabled(True)
-        self.search.setFixedWidth(300)
-        self.kind = QComboBox()
-        self.kind.setAccessibleName("Type")
-        self.only = QPushButton()
-        self.only.setCheckable(True)
         self.wait = QTimer(self, singleShot=True, interval=120)
-        self.wait.timeout.connect(self.filter)
+        self.wait.timeout.connect(self.update_list)
         self.search.textChanged.connect(self.wait.start)
-        self.kind.currentIndexChanged.connect(self.filter)
-        self.only.toggled.connect(self.filter)
 
         self.scans, self.photos = SeriesTable(), PhotoList()
-        self.scans.selectionModel().selectionChanged.connect(self.show_details)
-        self.photos.selectionModel().selectionChanged.connect(self.show_details)
+        for view in (self.scans, self.photos):
+            view.selectionModel().selectionChanged.connect(self.show_details)
+            view.activated.connect(lambda *_: self.details.enlarge.setChecked(True))
         self.empty = label("", "quiet")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.unreadable = QTextEdit(readOnly=True)
         self.lists = QStackedWidget()
-        for widget in (self.scans, self.photos, self.empty):
+        for widget in (self.scans, self.photos, self.empty, self.unreadable):
             self.lists.addWidget(widget)
         self.details = Details()
+        self.details.enlarged.connect(self.enlarge)
 
-        split = QSplitter()
-        split.setHandleWidth(10)
-        split.setChildrenCollapsible(False)
-        split.addWidget(self.lists)
-        split.addWidget(self.details)
-        split.setStretchFactor(0, 3)
-        split.setStretchFactor(1, 1)
-        split.setSizes([960, 380])
+        middle = QWidget()
+        column = QVBoxLayout(middle)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(8)
+        column.addWidget(self.search)
+        column.addWidget(self.lists, 1)
+        self.middle = middle
+        self.split = QSplitter()
+        self.split.setHandleWidth(10)
+        self.split.setChildrenCollapsible(False)
+        for number, (widget, stretch) in enumerate(((self.sidebar, 0), (middle, 3), (self.details, 2))):
+            self.split.addWidget(widget)
+            self.split.setStretchFactor(number, stretch)
+        self.split.setSizes([236, 770, 404])
 
         top = QHBoxLayout()
         top.addWidget(self.summary)
-        top.addWidget(self.unreadable)
         top.addStretch()
         top.addWidget(self.back)
         top.addWidget(self.save)
-        tools = QHBoxLayout()
-        tools.setSpacing(8)
-        tools.addWidget(self.scans_tab)
-        tools.addWidget(self.photos_tab)
-        tools.addStretch()
-        tools.addWidget(self.only)
-        tools.addWidget(self.kind)
-        tools.addWidget(self.search)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 16)
-        layout.setSpacing(8)
+        layout.setSpacing(12)
         layout.addLayout(top)
-        layout.addLayout(tools)
-        layout.addWidget(split, 1)
-        for key, action in (("Ctrl+F", self.search.setFocus), ("Ctrl+S", self.open_save)):
-            QShortcut(QKeySequence(key), self, activated=action)
-
-    @property
-    def tab(self) -> int:
-        return self.tabs.checkedId()
+        layout.addWidget(self.split, 1)
+        for key, action in (("Ctrl+F", self.search.setFocus), ("Ctrl+S", self.open_save), ("Escape", self.leave)):
+            QShortcut(QKeySequence(key), self, action)
 
     def show_library(self, library: Library) -> None:
         self.library = library
-        self.search_texts = {id(item): item.search_text() for item in (*library.series, *library.photos)}
+        self.texts = {id(item): item.search_text() for item in [*library.series, *library.photos]}
         patients = len({s.patient for s in library.series if s.patient})
         parts = []
         if library.series:
-            parts.append(f"{plural(library.image_count, 'image')} of {plural(patients, 'patient')}")
+            parts.append(plural(library.image_count, "image") + (f" of {plural(patients, 'patient')}" if patients else ""))
         if library.photos:
             parts.append(plural(len(library.photos), "photo"))
         name = os.path.basename(library.root) or library.root
         text = " and ".join(parts) or "Nothing found"
         self.summary.setText(f"{text} in “{name}”" + (". Stopped early: this is only a part." if library.stopped else ""))
         self.summary.setToolTip(library.root)
-        self.unreadable.setText(plural(len(library.unreadable), "file could", "files could") + " not be read")
-        self.unreadable.setVisible(bool(library.unreadable))
-        self.scans_tab.setText(f"Scans {len(library.series):,}")
-        self.photos_tab.setText(f"Photos {len(library.photos):,}")
-        self.scans_tab.setVisible(bool(library.series) or not library.photos)
-        self.photos_tab.setVisible(bool(library.photos))
+        self.unreadable.setPlainText("\n\n".join(f"{path}\n{reason}" for path, reason in library.unreadable[:5000]))
         self.save.setEnabled(bool(library.series or library.photos))
-        first = 0 if library.series or not library.photos else 1
-        self.tabs.button(first).setChecked(True)
-        self.show_tab(first)
+        self.leave()
+        self.search.blockSignals(True)
+        self.search.clear()
+        self.search.blockSignals(False)
+        self.sidebar.show_library(library)
+        self.sidebar.setVisible(bool(library.series or library.photos or library.unreadable))
+        first = self.sidebar.currentItem()
+        self.show_filter(first.data(Qt.ItemDataRole.UserRole) if first else None)
+
+    # ---- the list
+
+    @property
+    def view(self) -> SeriesTable | PhotoList:
+        return self.photos if self.filter and self.filter.of == PHOTOS else self.scans
 
     def items(self) -> list:
-        return self.library.photos if self.tab else self.library.series
+        return self.library.photos if self.view is self.photos else self.library.series
 
-    def show_tab(self, number: int) -> None:
-        for widget in (self.search, self.kind, self.only):
-            widget.blockSignals(True)
-        self.search.clear()
-        self.search.setPlaceholderText("Search, e.g. canon may 2024" if number else "Search, e.g. MR brain 2024")
-        names = [p.year or "No date" for p in self.library.photos] if number else [s.modality or "No type" for s in self.library.series]
-        counts = Counter(names)
-        self.kind.clear()
-        self.kind.addItem("All years" if number else "All types", None)
-        for name, count in sorted(counts.items(), reverse=bool(number)):
-            self.kind.addItem(f"{name} ({count:,})", name)
-        self.kind.setVisible(len(counts) > 1)
-        troubled = sum(self.needs_look(item) for item in self.items())
-        self.only.setText(f"Needs a look ({troubled:,})")
-        self.only.setVisible(troubled > 0)
-        self.only.setChecked(False)
-        for widget in (self.search, self.kind, self.only):
-            widget.blockSignals(False)
-        self.filter()
+    def show_filter(self, chosen: Filter | None) -> None:
+        self.filter = chosen
+        photos = chosen is not None and chosen.of == PHOTOS
+        self.search.setPlaceholderText("Search, e.g. canon may 2024" if photos else "Search, e.g. MR brain 2024")
+        self.update_list()
 
-    @staticmethod
-    def needs_look(item) -> bool:
-        return any(f.code != "location" for f in item.findings)
-
-    def filter(self) -> None:
-        query, kind, only = self.search.text(), self.kind.currentData(), self.only.isChecked()
-        rows = []
-        for item in self.items():
-            own = (item.year or "No date") if self.tab else (item.modality or "No type")
-            if (kind is None or own == kind) and (not only or self.needs_look(item)) and matches(self.search_texts[id(item)], query):
-                rows.append(item)
-        view = self.photos if self.tab else self.scans
-        view.rows.show(rows)
-        if not self.tab:
-            header = view.horizontalHeader()
-            if header.sortIndicatorSection() >= 0:
-                view.rows.sort(header.sortIndicatorSection(), header.sortIndicatorOrder())
-        if rows:
-            self.lists.setCurrentIndex(self.tab)
-            view.setCurrentIndex(view.rows.index(0, 0) if not self.tab else view.rows.index(0))
-        else:
-            if self.items():
-                self.empty.setText("Nothing matches. Use fewer words, or clear the search.")
-            else:
-                self.empty.setText("There are no scans or photos in this folder.\nChoose another one with “Other folder”.")
-            self.lists.setCurrentIndex(2)
+    def update_list(self) -> None:
+        if self.filter and self.filter.of == UNREADABLE:
+            self.search.setEnabled(False)
+            self.lists.setCurrentWidget(self.unreadable)
             self.details.show_nothing("")
-
-    def chosen(self) -> list:
-        return (self.photos if self.tab else self.scans).chosen()
+            return
+        self.search.setEnabled(True)
+        query, view = self.search.text(), self.view
+        rows = [i for i in self.items() if (not self.filter or self.filter.keeps(i)) and matches(self.texts[id(i)], query)]
+        view.rows.show(rows)
+        if isinstance(view, SeriesTable) and view.horizontalHeader().sortIndicatorSection() >= 0:
+            view.rows.sort(view.horizontalHeader().sortIndicatorSection(), view.horizontalHeader().sortIndicatorOrder())
+        if rows:
+            self.lists.setCurrentWidget(view)
+            view.setCurrentIndex(view.rows.index(0, 0))
+            return
+        self.empty.setText(
+            "Nothing matches. Use fewer words, or clear the search."
+            if self.items()
+            else "There are no scans or photos in this folder.\nChoose another one with “Other folder”."
+        )
+        self.lists.setCurrentWidget(self.empty)
+        self.details.show_nothing("")
 
     def show_details(self, *_) -> None:
-        view = self.photos if self.tab else self.scans
+        view = self.view
         index = view.currentIndex()
-        if not index.isValid() or index.row() >= len(view.rows.rows):
-            return
-        item = view.rows.rows[index.row()]
-        self.details.show_photo(item) if self.tab else self.details.show_series(item)
+        if index.isValid() and index.row() < len(view.rows.rows):
+            item = view.rows.rows[index.row()]
+            self.details.show_photo(item) if isinstance(item, Photo) else self.details.show_series(item)
 
-    def scopes(self) -> list:
-        library, shown, chosen = self.library, (self.photos if self.tab else self.scans).rows.rows, self.chosen()
-        what = ("photo", "photos") if self.tab else ("series", "series")
-        everything = " and ".join(
-            filter(
-                None,
-                (
-                    plural(len(library.series), "series", "series") if library.series else "",
-                    plural(len(library.photos), "photo") if library.photos else "",
-                ),
-            )
-        )
-        found = [(f"Everything: {everything}", library.series, library.photos)]
-        if len(shown) < len(self.items()) and shown:
-            found.append((f"What the search shows: {plural(len(shown), *what)}", *(([], shown) if self.tab else (shown, []))))
-        if len(chosen) > 1 and len(chosen) < len(shown):
-            found.append((f"Selected: {plural(len(chosen), *what)}", *(([], chosen) if self.tab else (chosen, []))))
+    # ---- the picture in the whole window
+
+    def enlarge(self, on: bool) -> None:
+        self.sidebar.setVisible(not on)
+        self.middle.setVisible(not on)
+        if on:
+            self.details.strip.setFocus()  # the arrow keys then move through the slices
+        else:
+            self.view.setFocus()
+
+    def leave(self) -> None:
+        self.details.enlarge.setChecked(False)
+
+    # ---- saving
+
+    def scopes(self) -> list[Scope]:
+        library, shown, chosen = self.library, self.view.rows.rows, self.view.chosen()
+        photos = self.view is self.photos
+        what = ("photo", "photos") if photos else ("series", "series")
+        both = [plural(len(library.series), "series", "series")] if library.series else []
+        both += [plural(len(library.photos), "photo")] if library.photos else []
+        found: list[Scope] = [(f"Everything: {' and '.join(both)}", library.series, library.photos)]
+        parts = [("What the list shows", shown)] if shown and len(shown) < len(self.items()) else []
+        if 1 < len(chosen) < len(shown):
+            parts.append(("Selected", chosen))
+        for name, items in parts:
+            found.append((f"{name}: {plural(len(items), *what)}", [] if photos else list(items), list(items) if photos else []))
         return found
 
     def open_save(self) -> None:
         if self.save.isEnabled():
-            SaveDialog(self.library, self.scopes(), self, pictures=bool(self.tab)).exec()
-
-    def list_unreadable(self) -> None:
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Files that could not be read")
-        dialog.resize(720, 400)
-        text = QTextEdit(readOnly=True)
-        text.setPlainText("\n\n".join(f"{path}\n{reason}" for path, reason in self.library.unreadable[:5000]))
-        QVBoxLayout(dialog).addWidget(text)
-        dialog.exec()
+            dialog = SaveDialog(self.library, self.scopes(), self, pictures=self.view is self.photos)
+            dialog.look_at.connect(self.look_at)
+            dialog.exec()
 
 
 class Window(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("clapeg")
-        self.resize(1360, 820)
-        self.setMinimumSize(980, 600)
+        self.resize(1440, 860)
+        self.setMinimumSize(1040, 620)
         self.start, self.reading, self.found = Start(), Reading(), Found()
         self.pages = QStackedWidget()
         for page in (self.start, self.reading, self.found):
@@ -378,9 +340,14 @@ class Window(QMainWindow):
         self.setCentralWidget(self.pages)
         self.work: Work | None = None
         self.start.chosen.connect(self.open_folder)
-        self.reading.stop.clicked.connect(lambda: self.work and self.work.end())
+        self.reading.stop.clicked.connect(self.stop)
+        self.found.look_at.connect(self.open_folder)
         self.found.back.clicked.connect(lambda: self.pages.setCurrentWidget(self.start))
-        QShortcut(QKeySequence.StandardKey.Open, self, activated=self.start.choose)
+        QShortcut(QKeySequence(QKeySequence.StandardKey.Open), self, self.start.choose)
+
+    def stop(self) -> None:
+        if self.work:
+            self.work.end()
 
     def open_folder(self, path: str) -> None:
         if self.work and self.work.isRunning():
@@ -398,7 +365,7 @@ class Window(QMainWindow):
         remember_folder(library.root)
         self.found.show_library(library)
         self.pages.setCurrentWidget(self.found)
-        (self.found.photos if self.found.tab else self.found.scans).setFocus()
+        self.found.view.setFocus()
 
     def show_error(self, text: str) -> None:
         self.start.error.setText(text)

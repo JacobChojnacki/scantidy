@@ -12,7 +12,7 @@ import pydicom
 
 from clapeg.model import Image
 from clapeg.read.header import open_dicom
-from clapeg.read.slides import is_slide, overview
+from clapeg.read.slides import is_slide, open_slide, overview
 from clapeg.read.volumes import is_volume, load_volume
 from clapeg.read.volumes import load_slice as load_volume_slice
 
@@ -25,6 +25,9 @@ class Slice:
     inverted: bool = False
     aspect: float = 1.0  # height of a pixel divided by its width
     unit: str = ""
+    mm: float = 0.0  # width of a pixel; 0 when unknown
+    sides: tuple[str, str] = ("", "")  # what lies at the left edge and at the top: R, L, A, P, H or F
+    whole: tuple[int, int] = (0, 0)  # width and height of a slide, of which `values` is a small overview
 
     @property
     def colour(self) -> bool:
@@ -45,7 +48,8 @@ def load_slice(path: str, frame: int = 0) -> Slice:
         low, high = (float(v) * grid.slope + grid.shift for v in np.percentile(voxels[few], (0.5, 99.8)))
         return Slice(values, float(low + high) / 2, max(1e-3, float(high - low)), aspect=tall)
     if is_slide(path):
-        return Slice(overview(path))
+        slide = open_slide(path)
+        return Slice(overview(path), whole=(slide.width, slide.height), mm=slide.mm)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         dataset = open_dicom(path)

@@ -1,159 +1,98 @@
-"""The right-hand side: the picture, what is wrong with it, and its details."""
+"""The right-hand side: the picture, what is wrong with it, what is marked in it, and its details."""
 
 from __future__ import annotations
 
-import warnings
-
-import pydicom
-
-from PySide6.QtCore import QPointF, QRectF, QSize, QSortFilterProxyModel, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import (
-    QAbstractItemView,
-    QDialog,
-    QFormLayout,
-    QFrame,
-    QLabel,
-    QLineEdit,
-    QPushButton,
-    QScrollArea,
-    QSizePolicy,
-    QTableView,
-    QVBoxLayout,
-    QWidget,
-)  # fmt: skip
+from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtWidgets import QBoxLayout, QCheckBox, QFormLayout, QFrame, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 
 from clapeg.geometry import floats
-from clapeg.gui import theme
-from clapeg.gui.pixels import Loader, load_photo, picture
+from clapeg.gui.basics import DropDown, button, empty, label
+from clapeg.gui.fields import Fields
+from clapeg.gui.picture import Picture
+from clapeg.gui.pixels import Loader, load_photo
 from clapeg.gui.strip import SliceStrip
+from clapeg.gui.views import View, load_region, load_view, names_of, slice_with_most
 from clapeg.model import Photo, Series, human_size, nice_date, plural
-from clapeg.read.pixels import Slice, frames_of, load_slice
+from clapeg.read.pixels import frames_of
 
-
-def label(text: str = "", role: str = "", wrap: bool = True) -> QLabel:
-    made = QLabel(text)
-    made.setProperty("role", role)
-    made.setWordWrap(wrap)
-    made.setTextFormat(Qt.TextFormat.PlainText)  # text from files is never treated as HTML
-    return made
-
-
-class Picture(QWidget):
-    """Shows one picture. Wheel: next slice. Drag: brightness and contrast. Double-click: reset."""
-
-    turned = Signal(int)
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.setMinimumHeight(220)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.slice: Slice | None = None
-        self.image = None
-        self.window: tuple[float, float] | None = None  # centre, width; None = as stored in the file
-        self.message = ""
-        self.corner = ""
-        self.grabbed: QPointF | None = None
-        self.wheel = 0
-
-    def show_slice(self, piece: Slice) -> None:
-        self.slice, self.message = piece, ""
-        self.redraw()
-
-    def show_image(self, image) -> None:
-        self.slice, self.image, self.message = None, image, ""
-        self.update()
-
-    def say(self, message: str) -> None:
-        self.slice = self.image = None
-        self.message = message
-        self.update()
-
-    def redraw(self) -> None:
-        if self.slice:
-            self.image = picture(self.slice, *(self.window or (self.slice.centre, self.slice.width)))
-        self.update()
-
-    def paintEvent(self, event) -> None:
-        painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor(theme.current().film))
-        painter.setPen(QColor("#b9cad3"))
-        if self.image is None or self.image.isNull():
-            painter.drawText(self.rect().adjusted(20, 20, -20, -20), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, self.message)
-            return
-        size = QSize(self.image.width(), max(1, round(self.image.height() * (self.slice.aspect if self.slice else 1))))
-        size.scale(self.size(), Qt.AspectRatioMode.KeepAspectRatio)
-        area = QRectF((self.width() - size.width()) / 2, (self.height() - size.height()) / 2, size.width(), size.height())
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        painter.drawImage(area, self.image)
-        if self.corner:
-            box = painter.fontMetrics().boundingRect(self.corner).adjusted(-6, -4, 6, 4)
-            box.moveBottomLeft(self.rect().bottomLeft() + QPointF(8, -8).toPoint())
-            painter.fillRect(box, QColor(5, 9, 12, 190))
-            painter.drawText(box, Qt.AlignmentFlag.AlignCenter, self.corner)
-
-    def wheelEvent(self, event) -> None:
-        self.wheel += event.angleDelta().y()
-        steps, self.wheel = int(self.wheel / 120), self.wheel - 120 * int(self.wheel / 120)  # trackpads send small steps
-        if steps:
-            self.turned.emit(steps)
-
-    def mousePressEvent(self, event) -> None:
-        self.grabbed = event.position()
-
-    def mouseMoveEvent(self, event) -> None:
-        if self.grabbed is None or not self.slice or self.slice.colour:
-            return
-        moved, self.grabbed = event.position() - self.grabbed, event.position()
-        centre, width = self.window or (self.slice.centre, self.slice.width)
-        pace = self.slice.width / 250
-        self.window = centre - moved.y() * pace, max(pace, width + moved.x() * pace)
-        self.redraw()
-
-    def mouseReleaseEvent(self, event) -> None:
-        self.grabbed = None
-
-    def mouseDoubleClickEvent(self, event) -> None:
-        self.window = None
-        self.redraw()
+# Usual brightness settings for CT: centre and width in Hounsfield units.
+WINDOWS = {"As stored in the file": None, "Soft tissue": (50, 400), "Lung": (-600, 1500), "Bone": (400, 1800), "Brain": (40, 80)}
 
 
 class Details(QFrame):
+    enlarged = Signal(bool)
+
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName("side")
         self.item: Series | Photo | None = None
+        self.shown: Series | None = None  # the scan in the picture; for a segmentation, the scan it was drawn on
         self.frames: list[tuple[str, int]] = []
+        self.masks: tuple[str, ...] = ()
         self.index = 0
-        self.slices = Loader(keep=200)
-        self.photos = Loader(keep=12)
+        self.slices, self.photos, self.regions = Loader(keep=200), Loader(keep=12), Loader(keep=12)
         self.slices.ready.connect(self.loaded)
         self.photos.ready.connect(self.loaded)
+        self.regions.ready.connect(self.region_loaded)
 
         self.picture = Picture()
         self.picture.turned.connect(lambda steps: self.strip.go(self.strip.index + steps))
+        self.picture.looked_closer.connect(self.look_closer)
         self.strip = SliceStrip()
         self.strip.moved.connect(self.go)
+        self.window_choice = DropDown()
+        self.window_choice.addItems(list(WINDOWS))
+        self.window_choice.setAccessibleName("Brightness")
+        self.window_choice.setToolTip("Brightness for one kind of tissue")
+        self.window_choice.currentTextChanged.connect(lambda name: self.picture.set_window(WINDOWS[name]))
+        self.enlarge = button("Enlarge")
+        self.enlarge.setCheckable(True)
+        self.enlarge.setToolTip("Show the picture in the whole window (Enter). Escape leads back.")
+        self.enlarge.toggled.connect(self.make_large)
+        self.tools = QWidget()
+        row = QHBoxLayout(self.tools)
+        row.setContentsMargins(16, 8, 16, 0)
+        row.addWidget(self.window_choice)
+        row.addStretch()
+        row.addWidget(self.enlarge)
+
+        above = QWidget()
+        column = QVBoxLayout(above)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        column.addWidget(self.picture, 1)
+        column.addWidget(self.strip)
+        column.addWidget(self.tools)
+        self.text = self.build_text()
+        self.box = QBoxLayout(QBoxLayout.Direction.TopToBottom, self)
+        self.box.setContentsMargins(0, 0, 0, 0)
+        self.box.setSpacing(0)
+        self.box.addWidget(above, 3)
+        self.box.addWidget(self.text, 2)
+        self.setMinimumWidth(360)
+        self.show_nothing()
+
+    def build_text(self) -> QScrollArea:
         self.title = label(role="heading")
         self.findings = QVBoxLayout()
         self.findings.setSpacing(4)
+        self.structures = QVBoxLayout()
+        self.structures.setSpacing(3)
         self.facts = QFormLayout()
         self.facts.setHorizontalSpacing(16)
         self.facts.setVerticalSpacing(5)
         self.facts.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
         self.facts.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.values = label()
-        self.more = QPushButton("Show all fields in this file")
-        self.more.setProperty("role", "link")
-        self.more.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.more.clicked.connect(self.show_all_fields)
-
+        self.more = button("Show all fields in this file", "link", self.show_all_fields)
         below = QWidget()
         text = QVBoxLayout(below)
         text.setContentsMargins(16, 10, 16, 14)
         text.setSpacing(10)
         text.addWidget(self.title)
         text.addLayout(self.findings)
+        text.addLayout(self.structures)
         text.addLayout(self.facts)
         text.addWidget(self.more, 0, Qt.AlignmentFlag.AlignLeft)
         text.addStretch()
@@ -163,92 +102,96 @@ class Details(QFrame):
         scroll.setWidget(below)
         scroll.viewport().setAutoFillBackground(False)
         below.setAutoFillBackground(False)
+        return scroll
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-        layout.addWidget(self.picture, 3)
-        layout.addWidget(self.strip)
-        layout.addWidget(scroll, 2)
-        self.setMinimumWidth(340)
-        self.show_nothing()
+    def make_large(self, on: bool) -> None:
+        """The picture takes the whole height, and the text moves beside it."""
+        self.enlarge.setText("Back to the list" if on else "Enlarge")
+        self.box.setDirection(QBoxLayout.Direction.LeftToRight if on else QBoxLayout.Direction.TopToBottom)
+        self.text.setMaximumWidth(360 if on else 16777215)
+        self.enlarged.emit(on)
 
     # ---- what is shown
 
     def show_nothing(self, text: str = "Select a row to see the images.") -> None:
-        self.item, self.frames = None, []
+        self.item, self.shown, self.frames, self.masks = None, None, [], ()
         self.picture.corner = ""
         self.picture.say(text)
         self.strip.hide()
+        self.tools.hide()
         self.more.hide()
         self.fill("", [], [])
 
     def show_series(self, series: Series) -> None:
         if series is self.item:
             return
-        self.item, self.frames = series, frames_of(series.images)
-        self.picture.window = None
-        s = series.get
-        spacing = " x ".join(f"{v:.3g}" for v in floats(s("PixelSpacing")))
-        facts = [
-            ("Patient", ", ".join(filter(None, (series.patient, s("PatientName").replace("^", " ").strip())))),
-            ("Born, sex", ", ".join(filter(None, (nice_date(s("PatientBirthDate")), s("PatientSex"))))),
-            ("Study", " ".join(filter(None, (series.date, s("StudyDescription"))))),
-            ("Scanner", " ".join(filter(None, (s("Manufacturer"), s("ManufacturerModelName"))))),
-            ("Field", f"{floats(s('MagneticFieldStrength'))[0]:g} T" if floats(s("MagneticFieldStrength")) else ""),
-            ("TR, TE", f"{s('RepetitionTime')} ms, {s('EchoTime')} ms" if s("EchoTime") else ""),
-            ("Tube voltage", f"{floats(s('KVP'))[0]:g} kV" if floats(s("KVP")) else ""),
-            ("Contrast agent", s("ContrastBolusAgent")),
-            ("Image", f"{s('Columns')} x {s('Rows')} pixels" if s("Rows") else ""),
-            ("Pixel size", f"{spacing} mm" if spacing else ""),
-            ("Slice thickness", f"{floats(s('SliceThickness'))[0]:.3g} mm" if floats(s("SliceThickness")) else ""),
-            ("Size", f"{human_size(series.size)} in {plural(len(series.images), 'file')}"),
-        ]
-        self.fill(series.name, series.findings, facts)
-        self.more.show()
-        middle = len(self.frames) // 2
-        self.strip.show_series(series, len(self.frames), middle)
+        self.item = series
+        shown = self.shown = series.scan or series
+        self.frames = frames_of(shown.images)
+        masks = [series] if series.is_mask and (series.scan or series.is_volume) else shown.masks
+        self.masks = tuple(m.first.path for m in masks)
+        self.picture.reset()
+        self.window_choice.setVisible(shown.modality == "CT")
+        self.window_choice.setCurrentIndex(0)
+        self.tools.setVisible(bool(self.frames))
+        self.fill(series.name, series.findings, facts_of(series))
+        self.show_structures(masks)
+        self.more.setVisible(not series.is_volume and series.modality != "Slide")
+        start = slice_with_most(masks[0], shown, len(self.frames)) if masks else len(self.frames) // 2
+        self.strip.show_series(shown, len(self.frames), start)
         if self.frames:
-            self.go(middle)
+            self.go(start)
         else:
             self.picture.corner = ""
-            self.picture.say("This file contains no image.")
+            self.picture.say("The scan for this segmentation is not in this folder." if series.is_mask else "This file contains no image.")
+
+    def show_structures(self, masks: list[Series]) -> None:
+        """One tick box per structure, in the colour of its outline."""
+        self.picture.colours = {}
+        names = names_of(masks)
+        if not names:
+            return
+        self.structures.addWidget(label(f"Marked: {plural(len(names), 'structure')}", "quiet"))
+        for key, name, colour, ml in names:
+            box = QCheckBox(name + (f"  {ml:,.3g} ml" if ml and ml < 1000 else f"  {ml:,.0f} ml" if ml else ""))
+            chip = QPixmap(12, 12)
+            chip.fill(QColor(*colour))
+            box.setIcon(QIcon(chip))
+            box.setEnabled(ml != 0)
+            box.setChecked(ml != 0)
+            box.toggled.connect(lambda on, k=key, c=colour: self.show_structure(k, c if on else None))
+            if ml != 0:
+                self.picture.colours[key] = colour
+            self.structures.addWidget(box)
+
+    def show_structure(self, key: tuple[str, int], colour: tuple[int, int, int] | None) -> None:
+        if colour:
+            self.picture.colours[key] = colour
+        else:
+            self.picture.colours.pop(key, None)
+        self.picture.update()
 
     def show_photo(self, photo: Photo) -> None:
         if photo is self.item:
             return
-        self.item, self.frames = photo, []
-        place = f"{photo.latitude:.5f}, {photo.longitude:.5f}" if photo.latitude is not None else ""
-        info = photo.info
-        facts = [
-            ("Taken", photo.taken.replace("T", " ") or "Not stored by the camera"),
-            ("File changed", photo.file_date.replace("T", " ")),
-            ("Camera", photo.camera),
-            ("Lens", info.get("Lens", "")),
-            ("Settings", ", ".join(filter(None, (info.get(k, "") for k in ("Exposure", "Aperture", "Focal length"))))),
-            ("ISO", info.get("ISO", "")),
-            ("Location", place),
-            ("Author", info.get("Artist", "")),
-            ("Keywords", info.get("Keywords", "")),
-            ("Description", info.get("Description", "")),
-            ("Edited with", info.get("Software", "")),
-            ("Image", f"{photo.width} x {photo.height} pixels, {photo.format}, {human_size(photo.size)}"),
-            ("File", photo.path),
-        ]
-        self.fill(photo.path.replace("\\", "/").rsplit("/", 1)[-1], photo.findings, facts)
+        self.item, self.shown, self.frames, self.masks = photo, None, [], ()
+        self.picture.reset()
+        self.fill(photo.path.replace("\\", "/").rsplit("/", 1)[-1], photo.findings, facts_of_photo(photo))
         self.more.hide()
         self.strip.hide()
+        self.window_choice.hide()
+        self.tools.show()
         self.picture.corner = ""
         self.picture.say("")
         self.photos.drop_waiting()
-        known = self.photos.get(photo.path, load_photo, photo.path, QSize(1600, 1600))
+        known = self.photos.get(photo.path, load_photo, photo.path, QSize(2400, 2400))
         if known is not None:
             self.loaded(photo.path, known)
 
-    def fill(self, title: str, findings, facts) -> None:
+    def fill(self, title: str, findings, facts: list[tuple[str, str]]) -> None:
         self.title.setText(title)
-        while self.findings.count():
-            self.findings.takeAt(0).widget().deleteLater()
+        empty(self.findings)
+        empty(self.structures)
         for finding in findings:
             self.findings.addWidget(label(finding.text, finding.level))
         while self.facts.rowCount():
@@ -267,13 +210,13 @@ class Details(QFrame):
     def go(self, index: int) -> None:
         self.index = index
         self.slices.drop_waiting()
-        key = self.frames[index]
-        known = self.slices.get(key, load_slice, *key, priority=2)
+        key = (*self.frames[index], self.masks)
+        known = self.slices.get(key, load_view, *key, priority=2)
         if known is not None:
             self.loaded(key, known)
         for near in (index + 1, index - 1, index + 2):  # the next ones are read ahead
             if 0 <= near < len(self.frames):
-                self.slices.get(self.frames[near], load_slice, *self.frames[near])
+                self.slices.get((*self.frames[near], self.masks), load_view, *self.frames[near], self.masks)
 
     def loaded(self, key, result) -> None:
         if isinstance(self.item, Photo):
@@ -282,88 +225,92 @@ class Details(QFrame):
                     self.picture.say("This photo cannot be displayed.")
                 else:
                     self.picture.show_image(result)
-        elif self.frames and key == self.frames[self.index]:
+        elif self.frames and key == (*self.frames[self.index], self.masks):
             total = len(self.frames)
             self.picture.corner = f"{self.index + 1} of {total}" if total > 1 else ""
             if isinstance(result, Exception):
                 self.values.setText("")
                 self.picture.say(f"This image cannot be displayed.\n{str(result).splitlines()[0][:160] if str(result) else ''}")
             else:
-                self.picture.show_slice(result)
-                self.values.setText(result.summary())
+                self.show_view(result)
+
+    def show_view(self, view: View) -> None:
+        self.picture.show_view(view)
+        self.values.setText(view.problem or view.piece.summary())
+
+    # ---- slides, in as much detail as the screen can show
+
+    def look_closer(self, part: QRectF, wanted: int) -> None:
+        if not self.shown or not self.picture.view:
+            return
+        wide, tall = self.picture.view.piece.whole
+        key = (self.shown.first.path, part.x() * wide, part.y() * tall, part.width() * wide, part.height() * tall, wanted)
+        self.region_part = key, part
+        self.regions.drop_waiting()
+        known = self.regions.get(key, load_region, *key)
+        if known is not None:
+            self.region_loaded(key, known)
+
+    def region_loaded(self, key, result) -> None:
+        wanted, part = getattr(self, "region_part", (None, None))
+        if key == wanted and self.shown and self.shown.first.path == key[0] and not isinstance(result, Exception):
+            self.picture.show_detail(part, result)
 
     def show_all_fields(self) -> None:
         if isinstance(self.item, Series):
-            path = self.frames[self.index][0] if self.frames else self.item.first.path
-            Fields(path, self).exec()
+            inside = self.frames and self.shown is self.item
+            Fields(self.frames[self.index][0] if inside else self.item.first.path, self).exec()
 
     def close_loaders(self) -> None:
-        self.slices.close()
-        self.photos.close()
+        for loader in (self.slices, self.photos, self.regions):
+            loader.close()
 
 
-class Fields(QDialog):
-    """Every field of one DICOM file, with a search box."""
+def facts_of(series: Series) -> list[tuple[str, str]]:
+    s = series.get
+    spacing = " x ".join(f"{v:.3g}" for v in floats(s("PixelSpacing")))
+    if series.modality == "Slide" and spacing:
+        spacing = f"{floats(s('PixelSpacing'))[0] * 1000:.3g} µm"
+    elif spacing:
+        spacing += " mm"
+    scan = series.scan
 
-    def __init__(self, path: str, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("All fields")
-        self.resize(780, 620)
-        self.model = QStandardItemModel(0, 3)
-        self.model.setHorizontalHeaderLabels(["Field", "Number", "Value"])
-        for row in all_fields(path):
-            items = [QStandardItem(text) for text in row]
-            for item in items:
-                item.setEditable(False)
-            self.model.appendRow(items)
-        self.proxy = QSortFilterProxyModel()
-        self.proxy.setSourceModel(self.model)
-        self.proxy.setFilterKeyColumn(-1)
-        self.proxy.setFilterCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-        search = QLineEdit()
-        search.setPlaceholderText("Search in names and values")
-        search.setClearButtonEnabled(True)
-        search.textChanged.connect(self.proxy.setFilterFixedString)
-        table = QTableView()
-        table.setModel(self.proxy)
-        table.setShowGrid(False)
-        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        table.verticalHeader().hide()
-        table.verticalHeader().setDefaultSectionSize(26)
-        table.horizontalHeader().setStretchLastSection(True)
-        table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft)
-        table.setColumnWidth(0, 290)
-        table.setColumnWidth(1, 110)
-        layout = QVBoxLayout(self)
-        layout.addWidget(label(path, "quiet"))
-        layout.addWidget(search)
-        layout.addWidget(table)
+    def number(keyword: str, form: str) -> str:
+        values = floats(s(keyword))
+        return form.format(values[0]) if values else ""
+
+    return [
+        ("Patient", ", ".join(filter(None, (series.patient, s("PatientName").replace("^", " ").strip())))),
+        ("Born, sex", ", ".join(filter(None, (nice_date(s("PatientBirthDate")), s("PatientSex"))))),
+        ("Study", " ".join(filter(None, (series.date, s("StudyDescription"))))),
+        ("Drawn on", f"{scan.kind} {scan.name}" if scan else ""),
+        ("Scanner", " ".join(filter(None, (s("Manufacturer"), s("ManufacturerModelName"))))),
+        ("Magnification", number("Magnification", "{:g} times")),
+        ("Field", number("MagneticFieldStrength", "{:g} T")),
+        ("TR, TE", f"{s('RepetitionTime')} ms, {s('EchoTime')} ms" if s("EchoTime") else ""),
+        ("Tube voltage", number("KVP", "{:g} kV")),
+        ("Contrast agent", s("ContrastBolusAgent")),
+        ("Image", f"{int(s('Columns')):,} x {int(s('Rows')):,} pixels" if s("Rows") else ""),
+        ("Pixel size", spacing),
+        ("Slice thickness", number("SliceThickness", "{:.3g} mm")),
+        ("Size", f"{human_size(series.size)} in {plural(len(series.images), 'file')}"),
+    ]
 
 
-def all_fields(path: str) -> list[tuple[str, str, str]]:
-    rows: list[tuple[str, str, str]] = []
-
-    def visit(dataset: pydicom.Dataset, before: str) -> None:
-        for tag in dataset.keys():  # noqa: SIM118  (a dataset yields elements, not tags)
-            try:
-                element = dataset[tag]
-            except Exception:
-                rows.append((f"{before}Unreadable field", str(tag), ""))
-                continue
-            name = f"{before}{element.name.strip('[]')}"
-            if element.VR == "SQ":
-                items = element.value or []
-                rows.append((name, str(tag), plural(len(items), "entry", "entries")))
-                for item in items:
-                    visit(item, before + "    ")
-            else:
-                value = element.value
-                shown = human_size(len(value)) if isinstance(value, bytes) and len(value) > 64 else str(value)
-                rows.append((name, str(tag), shown.replace("\n", " ")[:2000]))
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        dataset = pydicom.dcmread(path, stop_before_pixels=True, force=True)
-        visit(getattr(dataset, "file_meta", None) or pydicom.Dataset(), "")
-        visit(dataset, "")
-    return rows
+def facts_of_photo(photo: Photo) -> list[tuple[str, str]]:
+    info = photo.info
+    return [
+        ("Taken", photo.taken.replace("T", " ") or "Not stored by the camera"),
+        ("File changed", photo.file_date.replace("T", " ")),
+        ("Camera", photo.camera),
+        ("Lens", info.get("Lens", "")),
+        ("Settings", ", ".join(filter(None, (info.get(k, "") for k in ("Exposure", "Aperture", "Focal length"))))),
+        ("ISO", info.get("ISO", "")),
+        ("Location", f"{photo.latitude:.5f}, {photo.longitude:.5f}" if photo.latitude is not None else ""),
+        ("Author", info.get("Artist", "")),
+        ("Keywords", info.get("Keywords", "")),
+        ("Description", info.get("Description", "")),
+        ("Edited with", info.get("Software", "")),
+        ("Image", f"{photo.width} x {photo.height} pixels, {photo.format}, {human_size(photo.size)}"),
+        ("File", photo.path),
+    ]

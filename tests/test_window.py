@@ -52,7 +52,7 @@ def opened(window, make_scan, make_photo):
 
 def test_open_shows_everything_and_the_first_image(opened):
     found = opened.found
-    assert (found.scans_tab.text(), found.photos_tab.text()) == ("Scans 2", "Photos 2")
+    assert [found.sidebar.item(i).text() for i in range(3)] == ["All scans", "All photos", "What to look at"]
     wait(lambda: found.details.picture.image is not None)
     assert "2 slices missing in 1 place." in [f.text for f in found.details.item.findings]
 
@@ -72,9 +72,11 @@ def test_search_type_and_problem_filter(opened):
     wait(lambda: found.lists.currentIndex() == 2)
     found.search.setText("")
     wait(lambda: len(found.scans.rows.rows) == 2)
-    found.kind.setCurrentIndex(found.kind.findData("US"))
-    assert len(found.scans.rows.rows) == 1
-    found.photos_tab.click()
+    found.sidebar.choose("Ultrasound")
+    assert [s.modality for s in found.scans.rows.rows] == ["US"]
+    found.sidebar.choose("Slices missing")
+    assert [s.modality for s in found.scans.rows.rows] == ["CT"]
+    found.sidebar.choose("All photos")
     found.search.setText("iphone 2023")
     wait(lambda: len(found.photos.rows.rows) == 1)
 
@@ -88,8 +90,8 @@ def test_saving(opened, tmp_path, kind, saved):
     dialog.kinds.button(kind).setChecked(True)
     dialog.save_to(str(out))
     wait(lambda: dialog.pages.currentIndex() == 2)
-    assert dialog.result_.saved == saved and dialog.result_.folder.is_dir()
-    assert not dialog.result_.failed and not dialog.result_.held_back
+    assert dialog.outcome.saved == saved and dialog.outcome.folder.is_dir()
+    assert not dialog.outcome.failed and not dialog.outcome.held_back
 
 
 def test_split_shows_the_parts(opened, make_scan, tmp_path):
@@ -103,7 +105,7 @@ def test_split_shows_the_parts(opened, make_scan, tmp_path):
     dialog.kinds.button(SPLIT).setChecked(True)
     dialog.save_to(str(tmp_path / "out"))
     wait(lambda: dialog.pages.currentIndex() == 2)
-    assert "from 1 independent group" in dialog.summary.text() and dialog.result_.counts["test"][0] == 1
+    assert "from 1 independent group" in dialog.summary.text() and dialog.outcome.counts["test"][0] == 1
 
 
 def test_only_what_the_search_shows_is_saved(opened):
@@ -111,7 +113,7 @@ def test_only_what_the_search_shows_is_saved(opened):
     found.search.setText("liver")
     wait(lambda: len(found.scans.rows.rows) == 1)
     (_, all_series, _), (name, series, photos) = found.scopes()
-    assert name == "What the search shows: 1 series" and len(series) == 1 and not photos and len(all_series) == 2
+    assert name == "What the list shows: 1 series" and len(series) == 1 and not photos and len(all_series) == 2
 
 
 def test_a_mistake_is_explained_and_can_be_corrected(opened, make_scan):
@@ -142,7 +144,7 @@ def test_forget_removes_what_was_remembered(opened, tmp_path):
 
 
 def test_all_fields(opened):
-    from clapeg.gui.details import all_fields
+    from clapeg.gui.fields import all_fields
 
     names = [name for name, _, _ in all_fields(opened.found.library.series[0].first.path)]
     assert "Patient's Name" in names and "Pixel Spacing" in names

@@ -117,6 +117,9 @@ class Slide:
         self.levels = [level.keyframe if hasattr(level, "keyframe") else level.pages[0] for level in base.levels]
         self.levels = [p for p in self.levels if p.is_tiled] or self.levels[:1]
         self.width, self.height = self.levels[0].imagewidth, self.levels[0].imagelength
+        first = self.file.pages.first
+        size = pixel_size(first, aperio_fields(str(first.description or "")))
+        self.mm = float(size.split("\\")[1]) if size else 0.0  # per pixel of the largest size
 
     def region(self, x: float, y: float, width: float, height: float, wanted: int) -> np.ndarray:
         """Part of the slide as RGB. Coordinates count pixels of the largest size; `wanted` is the width of the result."""

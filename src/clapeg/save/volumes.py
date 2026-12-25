@@ -72,7 +72,9 @@ def save_volumes(
         facts.append({"patient": code} | {k: s.get(v) for k, v in FACTS.items()})
 
     rows, structures, without_face, unclear = [], [], 0, 0
-    for done, ((s, *_), known, (files, notes, problem, head)) in enumerate(zip(jobs, facts, in_workers(_save_one, jobs, stop)), 1):
+    for done, ((s, *_), known, (files, notes, problem, head)) in enumerate(
+        zip(jobs, facts, in_workers(_save_one, jobs, stop, fewest=4)), 1
+    ):
         if problem:
             result.held_back.append((s.first.path, problem))
         for path, shape, spacing, kind, marked in files:

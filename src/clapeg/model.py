@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from clapeg.config import KINDS
+
 PROBLEM, NOTE = "problem", "note"
 
 VOLUME_FILES = ("NIfTI", "NRRD", "MetaImage")  # one file, one volume
@@ -75,6 +77,13 @@ class Series:
         return bool(self.get("Structures"))
 
     @property
+    def kind(self) -> str:
+        """The modality in plain words."""
+        if self.is_volume and self.is_mask:
+            return f"{self.modality} mask"
+        return KINDS.get(self.modality, self.modality) or "No type"
+
+    @property
     def name(self) -> str:
         return self.get("SeriesDescription") or self.get("ProtocolName") or "Unnamed series"
 
@@ -103,7 +112,7 @@ class Series:
             "PatientID PatientName Modality BodyPartExamined SeriesDescription ProtocolName StudyDescription "
             "Manufacturer ManufacturerModelName StudyDate SeriesNumber ContrastBolusAgent Structures"
         )
-        words = [self.get(k) for k in keys.split()]
+        words = [self.get(k) for k in keys.split()] + [self.kind]
         words.append(self.first.path if self.is_volume else "")
         return " ".join([*words, self.date, *(f.text for f in self.findings), self.first.path]).casefold()
 

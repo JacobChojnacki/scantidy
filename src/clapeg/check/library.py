@@ -13,15 +13,15 @@ from clapeg.model import PROBLEM, Finding, Library
 
 # For lists, where there is room for a few words only. Others use their first sentence.
 BRIEF = {
-    "same-other-patient": "Same images, other patient", "same-images": "Same images, other series",
-    "body-part": "Body part contradicts name", "burned-in": "May show patient details", "two-ids": "Same person, two IDs",
+    "same-other-patient": "Images of two patients", "same-images": "Same images twice",
+    "body-part": "Body part contradicts name", "burned-in": "Names in the image?", "two-ids": "Same person, two IDs",
     "patient-mix": "Patient ID used twice", "shared-series": "Series ID used twice", "clash": "Image ID used twice",
     "mixed-size": "Mixed image sizes", "mixed-spacing": "Mixed pixel sizes", "mixed-direction": "Mixed directions",
     "no-geometry": "No position stored", "uneven": "Uneven slice distance", "incomplete": "Incomplete volume",
     "ends": "Ends may be missing", "other-grid": "Does not fit its neighbours", "no-direction": "Left and right unknown",
     "file-missing": "Volume missing", "wrong-date": "Date looks wrong", "no-date": "No camera date", "copy": "Exact copy", "slide-label": "Photo of the label inside", "no-scale": "No pixel size stored",
-    "no-patient": "No patient ID", "gap": "Slices missing", "damaged": "Damaged files", "copies": "Repeated files", "location": "Shows the place",
-    "no-scan": "Scan of this mask missing", "off-scan": "Mask outside the scan",
+    "no-patient": "No patient ID", "gap": "Slices missing", "damaged": "Damaged files", "copies": "Repeated files", "location": "Place is stored",
+    "no-scan": "Mask without its scan", "off-scan": "Mask outside the scan",
     "empty": "Empty mask", "empty-part": "Some structures empty", "odd-label": "Unusual label", "no-hu": "No Hounsfield scale",
 }  # fmt: skip
 

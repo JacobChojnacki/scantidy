@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette
@@ -47,7 +48,8 @@ def apply(app: QApplication) -> None:
     for role in (roles.Text, roles.WindowText, roles.ButtonText):
         palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(t.quiet))
     app.setPalette(palette)
-    app.setStyleSheet(STYLE.format(**{name: getattr(t, name) for name in Theme.__dataclass_fields__}))
+    colours = {name: getattr(t, name) for name in Theme.__dataclass_fields__}
+    app.setStyleSheet(STYLE.format(**colours, pictures=Path(__file__).parent.as_posix(), name="dark" if t is DARK else "light"))
 
 
 STYLE = """
@@ -83,10 +85,19 @@ QProgressBar {{ background: {line}; border: none; border-radius: 3px; height: 6p
 QProgressBar::chunk {{ background: {accent}; border-radius: 3px; }}
 QFrame#drop {{ background: {surface}; border: 2px dashed {slice}; border-radius: 10px; }}
 QFrame#drop[over="true"] {{ background: {selected}; border: 2px solid {accent}; }}
+QListWidget#sidebar {{ background: {surface}; border: 1px solid {line}; padding: 6px 0; }}
+QTextEdit {{ background: {surface}; border: 1px solid {line}; padding: 8px; }}
 QFrame#side {{ background: {surface}; border: 1px solid {line}; }}
 QFrame#choice {{ background: {surface}; border: 1px solid {line}; border-radius: 6px; }}
 QFrame#choice[on="true"] {{ border: 2px solid {accent}; }}
 QRadioButton, QCheckBox {{ spacing: 8px; }}
+QCheckBox::indicator, QRadioButton::indicator {{ width: 14px; height: 14px; border: 1px solid {quiet}; background: {surface}; }}
+QCheckBox::indicator {{ border-radius: 3px; }}
+QRadioButton::indicator {{ border-radius: 8px; }}
+QCheckBox::indicator:checked {{ background: {accent}; border-color: {accent}; image: url("{pictures}/tick-{name}.svg"); }}
+QRadioButton::indicator:checked {{ background: {accent}; border-color: {accent}; image: url("{pictures}/dot-{name}.svg"); }}
+QCheckBox::indicator:disabled {{ border-color: {line}; }}
+QCheckBox::indicator:focus, QRadioButton::indicator:focus {{ border: 2px solid {accent}; }}
 QRadioButton[role="choice"] {{ font-size: 15px; font-weight: 600; }}
 QScrollArea {{ background: transparent; border: none; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}

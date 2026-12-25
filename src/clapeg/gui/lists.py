@@ -14,8 +14,9 @@ from clapeg.gui.pixels import Loader, load_photo
 from clapeg.gui.strip import paint_strip
 from clapeg.model import PROBLEM, Photo, Series
 
-COLUMNS = ["Patient", "Date", "Type", "Body part", "Series", "Slices", "What to look at"]
-SLICES, REMARKS = 5, 6
+COLUMNS = ["Patient", "Date", "Kind", "Series", "Slices", "What to look at"]
+WIDTHS = (98, 96, 108, 132, 116)
+SLICES, REMARKS = 4, 5
 
 
 class SeriesModel(QAbstractTableModel):
@@ -55,12 +56,13 @@ class SeriesModel(QAbstractTableModel):
         if column == REMARKS:
             more = len(series.findings) - 1
             return (brief(series.findings[0]) + (f", and {more} more" if more > 0 else "")) if series.findings else ""
-        return (series.patient or "No ID", series.date, series.modality, series.body_part, series.name, f"{len(series.images):,}")[column]
+        slices = f"{series.frames:,}" if series.get("Rows") and series.modality != "Slide" else ""
+        return (series.patient or "No ID", series.date, series.kind, series.name, slices)[column]
 
     def sort(self, column: int, order=Qt.SortOrder.AscendingOrder) -> None:
         def key(series: Series):
             if column == SLICES:
-                return len(series.images)
+                return series.frames
             if column == REMARKS:  # most serious first
                 return tuple(-sum(f.level == level for f in series.findings) for level in (PROBLEM, "note"))
             return self.text(series, column).casefold()
@@ -105,7 +107,7 @@ class SeriesTable(QTableView):
         header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.setHighlightSections(False)
-        for column, width in enumerate((100, 104, 58, 90, 160, 180)):
+        for column, width in enumerate(WIDTHS):
             self.setColumnWidth(column, width)
         header.setSectionResizeMode(REMARKS, QHeaderView.ResizeMode.Stretch)
         self.setAccessibleName("Scans")

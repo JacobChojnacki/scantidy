@@ -76,3 +76,11 @@ IGNORED_FILES = {".DS_Store", "Thumbs.db", "desktop.ini", "ehthumbs.db"}
 
 ARCHIVES = (".zip", ".7z", ".rar", ".tar", ".tar.gz", ".tgz")
 RAW_EXTENSIONS = {".cr2", ".cr3", ".nef", ".arw", ".dng", ".orf", ".rw2", ".raf", ".pef", ".srw"}
+
+# What the abbreviations of DICOM mean, for people who do not work with it every day.
+KINDS = {
+    "PT": "PET", "US": "Ultrasound", "CR": "X-ray", "DX": "X-ray", "MG": "Mammography", "XA": "Angiography", "RF": "Fluoroscopy",
+    "NM": "Nuclear medicine", "ES": "Endoscopy", "XC": "Camera photo", "OT": "Other", "SC": "Screenshot", "SM": "Slide",
+    "SEG": "Segmentation", "RTSTRUCT": "Contours", "RTDOSE": "Radiation dose", "RTPLAN": "Treatment plan", "RTIMAGE": "Treatment X-ray",
+    "RTRECORD": "Treatment record", "REG": "Alignment", "SR": "Report", "DOC": "Document", "PR": "Display settings", "KO": "Selected images",
+}  # fmt: skip

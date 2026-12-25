@@ -28,4 +28,4 @@ def in_workers(
         for first in range(0, len(jobs), 512):  # in portions, so that Stop works quickly
             if stop():
                 return
-            yield from pool.map(function, jobs[first : first + 512], chunksize=8)
+            yield from pool.map(function, jobs[first : first + 512], chunksize=8 if fewest > 10 else 1)
