@@ -11,7 +11,7 @@ from pydicom.uid import generate_uid
 
 @pytest.fixture(autouse=True)
 def private_home(tmp_path, monkeypatch):
-    monkeypatch.setenv("CLAPEG_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("SCANTIDY_HOME", str(tmp_path / "home"))
 
 
 @pytest.fixture

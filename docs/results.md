@@ -1,4 +1,4 @@
-# How well clapeg works
+# How well scantidy works
 
 Measured on 25 December 2026 with version 2.0.0, on public data. To repeat it:
 
@@ -52,7 +52,7 @@ background where they can hardly be read.
 So of 100 such texts, 7 leave something behind. That is why every image has to be looked at before it is shared. Of 319 scan
 series checked for writing, 9 were held back; 5 of them do show some.
 
-**Faces in head scans.** 35 volumes, seen from the front as a surface, before and after. A face finder that clapeg does not
+**Faces in head scans.** 35 volumes, seen from the front as a surface, before and after. A face finder that scantidy does not
 use (YuNet) judged them; 0.7 and more counts as a face.
 
 | | |
@@ -76,7 +76,7 @@ face region keeps clear of the brain of the ICBM 152 average; in one unusual hea
 | Half the size | 250 | 250 |
 
 Between different people: no false match in 243 brain tumour patients. In the public COVID-19 chest X-ray collection (929 images, 472
-patient IDs), clapeg found 25 pairs with the same image. 20 of them carry two different patient IDs. Looked at one by one, they do show the
+patient IDs), scantidy found 25 pairs with the same image. 20 of them carry two different patient IDs. Looked at one by one, they do show the
 same X-ray. Whoever splits that collection by patient ID alone tests on images the model has already seen.
 
 What does not work: recognising that two *different* slices come from the same person. That needs a patient ID or a table.

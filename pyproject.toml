@@ -3,9 +3,9 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "clapeg"
+name = "scantidy"
 dynamic = ["version"]
-description = "See what is in a folder of medical scans and photos, find what is wrong, and save a clean copy"
+description = "Tidy up a folder of medical scans: see what is there, find what is wrong, and save a clean copy"
 readme = "README.md"
 license = { text = "Proprietary" }
 authors = [
@@ -33,13 +33,13 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/JacobChojnacki/clapeg"
+Homepage = "https://github.com/JacobChojnacki/scantidy"
 
 [project.scripts]
-clapeg = "clapeg.main:main"
+scantidy = "scantidy.main:main"
 
 [project.gui-scripts]
-clapeg-window = "clapeg.main:main"
+scantidy-window = "scantidy.main:main"
 
 # uv installs these by itself: `uv sync`, then `uv run pytest`
 [dependency-groups]
@@ -50,7 +50,7 @@ app = ["pyinstaller>=6.11"]
 default-groups = ["dev"]
 
 [tool.hatch.version]
-path = "src/clapeg/__init__.py"
+path = "src/scantidy/__init__.py"
 
 [tool.hatch.build.targets.sdist]
 include = ["src", "tests", "README.md"]
@@ -59,7 +59,7 @@ include = ["src", "tests", "README.md"]
 testpaths = ["tests"]
 
 [tool.coverage.run]
-source = ["clapeg"]
+source = ["scantidy"]
 omit = ["*/__main__.py"]
 
 [tool.ruff]

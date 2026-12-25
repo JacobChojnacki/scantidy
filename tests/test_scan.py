@@ -3,8 +3,8 @@ import shutil
 
 import pytest
 
-from clapeg.model import matches
-from clapeg.scan import scan
+from scantidy.model import matches
+from scantidy.scan import scan
 
 
 def codes(found):
@@ -150,8 +150,8 @@ def test_scan_does_not_touch_the_folder(make_scan, make_photo):
 def test_many_files_use_worker_processes(make_scan, monkeypatch):
     for i in range(20):
         make_scan(f"{i}", z=i)
-    monkeypatch.setattr("clapeg.scan.WORTH_WORKERS", 10)
-    monkeypatch.setattr("clapeg.scan.BATCH", 4)
+    monkeypatch.setattr("scantidy.scan.WORTH_WORKERS", 10)
+    monkeypatch.setattr("scantidy.scan.BATCH", 4)
     assert len(one_series(make_scan).images) == 20
 
 
@@ -214,3 +214,13 @@ def test_letters_in_a_number_field_do_not_stop_anything(make_scan):
     path.write_bytes(data.replace(b"IS\x02\x0011", b"IS\x02\x001A"))
     (series,) = scan(make_scan.folder).series
     assert series.frames == 1 and series.get("Rows") == "128"
+
+
+def test_what_was_remembered_under_the_old_name_is_kept(tmp_path, monkeypatch):
+    from scantidy.read import cache
+
+    monkeypatch.delenv("SCANTIDY_HOME")
+    monkeypatch.setattr(cache.platformdirs, "user_data_dir", lambda name, appauthor: str(tmp_path / name))
+    (tmp_path / "clapeg").mkdir()
+    (tmp_path / "clapeg" / "default.key").write_bytes(b"k" * 32)
+    assert (cache.cache_folder() / "default.key").exists() and not (tmp_path / "clapeg").exists()

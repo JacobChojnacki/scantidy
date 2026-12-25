@@ -2,8 +2,8 @@ Open a folder with scans, segmentations, microscope slides and photos. See what 
 Everything runs on your computer, and the original is only ever read.
 
 **Download**
-- `clapeg-mac.zip`: Mac with Apple silicon, macOS 14 or newer
-- `clapeg-windows.zip`: Windows. Unpack it and start `clapeg.exe`
+- `scantidy-mac.zip`: Mac with Apple silicon, macOS 14 or newer
+- `scantidy-windows.zip`: Windows. Unpack it and start `scantidy.exe`
 
 The apps are not signed, so macOS and Windows warn when they are opened for the first time.
 
@@ -11,8 +11,8 @@ The apps are not signed, so macOS and Windows warn when they are opened for the 
 - Segmentations (DICOM SEG, radiotherapy contours, label volumes), drawn on their scan and measured in ml
 - Microscope slides (SVS, tiled TIFF), NRRD and MetaImage
 - NIfTI volumes with segmentations on the same grid
-- Find patients by manufacturer, scanner, tube voltage, kernel, field strength or slice thickness
+- Find patients by manufacturer, scanner, tube voltage, kernel, or any other DICOM field, also by a range
 - A split that keeps all kinds of images of a patient together, also when scans and slides use different numbers
 - A new window: problems on the left, a large view with zoom, a ruler and CT windows
 
-How well it works, and where it fails: `docs/results.md`. Look through the images before you share them. clapeg is not a medical device.
+How well it works, and where it fails: `docs/results.md`. Look through the images before you share them. scantidy is not a medical device.

@@ -6,10 +6,10 @@ import numpy as np
 import pydicom
 import pytest
 
-from clapeg.fields import Field, as_number, fields_here, find_field, read_field, show_value, values_here
-from clapeg.main import main
-from clapeg.scan import scan
-from clapeg.settings import read_choice
+from scantidy.fields import Field, as_number, fields_here, find_field, read_field, show_value, values_here
+from scantidy.main import main
+from scantidy.scan import scan
+from scantidy.settings import read_choice
 
 
 @pytest.fixture
@@ -74,7 +74,7 @@ def test_list_of_fields(clinic, capsys):
 def test_values_are_counted_in_patients_and_read_once(clinic, monkeypatch):
     echo = read_field(clinic, find_field("EchoTime"))
     assert values_here(echo, clinic.series, clinic) == [("30", 1), ("93", 1), ("", 1)]
-    monkeypatch.setattr("clapeg.fields.open_header", None)
+    monkeypatch.setattr("scantidy.fields.open_header", None)
     assert read_field(clinic, find_field("echotime")).found == echo.found
 
 

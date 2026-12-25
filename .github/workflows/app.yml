@@ -17,23 +17,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-latest, name: clapeg-mac }
-          - { os: windows-latest, name: clapeg-windows }
+          - { os: macos-latest, name: scantidy-mac }
+          - { os: windows-latest, name: scantidy-windows }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - run: uv run --group app pyinstaller --noconfirm packaging/clapeg.spec
+      - run: uv run --group app pyinstaller --noconfirm packaging/scantidy.spec
       - name: Try it
         shell: bash
         run: |
           uv run python packaging/try.py dist
       - if: runner.os == 'macOS'
-        run: ditto -c -k --keepParent dist/clapeg.app clapeg-mac.zip
+        run: ditto -c -k --keepParent dist/scantidy.app scantidy-mac.zip
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
-          path: ${{ runner.os == 'macOS' && 'clapeg-mac.zip' || 'dist/clapeg' }}
+          path: ${{ runner.os == 'macOS' && 'scantidy-mac.zip' || 'dist/scantidy' }}
           retention-days: 30
 
   release:
@@ -49,9 +49,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { path: apps }
-      - run: cd apps/clapeg-windows && zip -qr ../../clapeg-windows.zip . && mv ../clapeg-mac/clapeg-mac.zip ../..
+      - run: cd apps/scantidy-windows && zip -qr ../../scantidy-windows.zip . && mv ../scantidy-mac/scantidy-mac.zip ../..
       - name: Publish  # the release may already exist when the tag was made on the website
         run: |
           gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --verify-tag --notes ""
-          gh release edit "$GITHUB_REF_NAME" --title "clapeg ${GITHUB_REF_NAME#v}" --notes-file docs/release.md
-          gh release upload "$GITHUB_REF_NAME" clapeg-mac.zip clapeg-windows.zip --clobber
+          gh release edit "$GITHUB_REF_NAME" --title "scantidy ${GITHUB_REF_NAME#v}" --notes-file docs/release.md
+          gh release upload "$GITHUB_REF_NAME" scantidy-mac.zip scantidy-windows.zip --clobber

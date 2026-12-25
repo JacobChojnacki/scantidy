@@ -1,6 +1,6 @@
 import csv
 
-from clapeg.main import main
+from scantidy.main import main
 
 
 def test_check_ends_with_1_when_there_are_problems(make_scan, capsys):
@@ -28,7 +28,7 @@ def test_tables(make_scan, make_photo, tmp_path):
 def test_find_limits_what_is_copied(make_scan, tmp_path):
     make_scan("a", series="1.1", Modality="CT"), make_scan("b", series="2.2", Modality="MR", SeriesDescription="FLAIR")
     assert main(["copy", str(make_scan.folder), str(tmp_path), "--find", "mr flair"]) == 0
-    assert len(list(tmp_path.glob("clapeg copy*/**/*.dcm"))) == 1
+    assert len(list(tmp_path.glob("scantidy copy*/**/*.dcm"))) == 1
 
 
 def test_errors_are_one_line(tmp_path, capsys):

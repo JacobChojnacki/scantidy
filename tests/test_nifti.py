@@ -4,11 +4,11 @@ import struct
 import numpy as np
 import pytest
 
-from clapeg.read.names import patient_from_path
-from clapeg.read.volumes import load_slice
-from clapeg.save.private import save_without_details
-from clapeg.save.sorted import save_sorted
-from clapeg.scan import scan
+from scantidy.read.names import patient_from_path
+from scantidy.read.volumes import load_slice
+from scantidy.save.private import save_without_details
+from scantidy.save.sorted import save_sorted
+from scantidy.scan import scan
 
 
 def write_nifti(path, voxels, affine=None, text=b"Kowalska", cut=0):

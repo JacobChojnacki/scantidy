@@ -90,7 +90,7 @@ wheels = [
 ]
 
 [[package]]
-name = "clapeg"
+name = "scantidy"
 source = { editable = "." }
 dependencies = [
     { name = "dicom-anonymizer" },

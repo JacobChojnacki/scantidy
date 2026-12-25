@@ -6,13 +6,13 @@ import numpy as np
 import pytest
 import SimpleITK as sitk
 
-from clapeg.clean.header import Options
-from clapeg.read.build import build
-from clapeg.read.nifti import Header, make_nifti
-from clapeg.read.volumes import data_file, load_slice, load_volume
-from clapeg.save.sorted import save_sorted
-from clapeg.save.volumes import save_volumes
-from clapeg.scan import scan
+from scantidy.clean.header import Options
+from scantidy.read.build import build
+from scantidy.read.nifti import Header, make_nifti
+from scantidy.read.volumes import data_file, load_slice, load_volume
+from scantidy.save.sorted import save_sorted
+from scantidy.save.volumes import save_volumes
+from scantidy.scan import scan
 
 NO_FACES = Options(research=True, hide_faces=False)
 

@@ -10,9 +10,9 @@ import pytest
 
 from PIL import Image as Pillow
 
-from clapeg.learn.cases import PARTS
-from clapeg.learn.split import save_split
-from clapeg.scan import scan
+from scantidy.learn.cases import PARTS
+from scantidy.learn.split import save_split
+from scantidy.scan import scan
 
 LISTED = "utf-8-sig"
 
@@ -121,7 +121,7 @@ def test_too_few_patients(make_scan, tmp_path):
 
 
 def test_many_images_use_the_short_comparison(monkeypatch):
-    from clapeg.learn.recognise import describe, lookalikes
+    from scantidy.learn.recognise import describe, lookalikes
 
     looks = [describe(texture(i, 96)).astype(np.float32) for i in range(700)]
     small = lookalikes([*looks, *looks[:7]])
@@ -189,8 +189,8 @@ def test_patients_from_a_table(tmp_path):
 
 
 def test_wrong_labels_are_found():
-    from clapeg.learn.labels import doubtful_labels
-    from clapeg.learn.recognise import Look
+    from scantidy.learn.labels import doubtful_labels
+    from scantidy.learn.recognise import Look
 
     rng = np.random.default_rng(0)
     truth = np.arange(300) % 3
@@ -219,7 +219,7 @@ def test_the_same_lettering_does_not_make_two_people_one():
     """Two different pictures with the same large markers. Found on real chest X-rays with printed scores."""
     import cv2
 
-    from clapeg.learn.recognise import in_arrangement, laid_over, look
+    from scantidy.learn.recognise import in_arrangement, laid_over, look
 
     def picture(seed):
         rough = np.random.default_rng(seed).integers(40, 200, (12, 12), np.uint8)

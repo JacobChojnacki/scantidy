@@ -4,11 +4,11 @@ import numpy as np
 import pytest
 import tifffile
 
-from clapeg.clean.slides import clean_slide, kept_text
-from clapeg.read.pixels import load_slice
-from clapeg.read.slides import is_slide, open_slide, read_slide
-from clapeg.save.private import save_without_details
-from clapeg.scan import scan
+from scantidy.clean.slides import clean_slide, kept_text
+from scantidy.read.pixels import load_slice
+from scantidy.read.slides import is_slide, open_slide, read_slide
+from scantidy.save.private import save_without_details
+from scantidy.scan import scan
 
 TEXT = (
     "Aperio Image Library v10.2.41\r\n6000x5000 [0,100 6000x5000] (256x256) J2K/YUV16 Q=70|AppMag = 40|ScanScope ID = SS1302"
@@ -76,7 +76,7 @@ def test_cleaning_removes_label_and_texts_and_keeps_the_tissue(slide, tmp_path):
 def test_the_original_is_not_touched_and_a_failed_copy_leaves_nothing(slide, tmp_path, monkeypatch):
     path = slide[0]
     before = path.read_bytes()
-    monkeypatch.setattr("clapeg.clean.slides._changes", lambda *_: 1 / 0)
+    monkeypatch.setattr("scantidy.clean.slides._changes", lambda *_: 1 / 0)
     with pytest.raises(ZeroDivisionError):
         clean_slide(str(path), tmp_path / "x.svs")
     assert path.read_bytes() == before and not (tmp_path / "x.svs").exists()

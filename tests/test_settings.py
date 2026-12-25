@@ -5,11 +5,11 @@ import csv
 import numpy as np
 import pytest
 
-from clapeg.learn.split import save_split
-from clapeg.main import main
-from clapeg.model import Library
-from clapeg.scan import scan
-from clapeg.settings import SETTINGS, field_strength, maker, read_choice, values_in
+from scantidy.learn.split import save_split
+from scantidy.main import main
+from scantidy.model import Library
+from scantidy.scan import scan
+from scantidy.settings import SETTINGS, field_strength, maker, read_choice, values_in
 
 
 def read(path):

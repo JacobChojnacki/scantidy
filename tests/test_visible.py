@@ -8,15 +8,15 @@ import pytest
 
 from pydicom.data import get_testdata_file
 
-from clapeg.clean.codes import Coder
-from clapeg.clean.dicom import clean_dicom
-from clapeg.clean.faces import find_faces
-from clapeg.clean.header import Options
-from clapeg.clean.heads import _face_region, _head, align_head
-from clapeg.clean.writing import find_text, lines_of, written_on_all
-from clapeg.read.pixels import load_slice
-from clapeg.save.private import save_without_details
-from clapeg.scan import scan
+from scantidy.clean.codes import Coder
+from scantidy.clean.dicom import clean_dicom
+from scantidy.clean.faces import find_faces
+from scantidy.clean.header import Options
+from scantidy.clean.heads import _face_region, _head, align_head
+from scantidy.clean.writing import find_text, lines_of, written_on_all
+from scantidy.read.pixels import load_slice
+from scantidy.save.private import save_without_details
+from scantidy.scan import scan
 
 
 @pytest.mark.parametrize("name", ["examples_palette.dcm", "examples_rgb_color.dcm", "examples_ybr_color.dcm"])
@@ -62,7 +62,7 @@ def head_scan(shift=(0.0, 0.0, 0.0), tilt=0.0, scale=1.0, contrast=lambda v: v):
 def test_face_is_found_in_a_moved_head(contrast):
     import SimpleITK as sitk
 
-    from clapeg.clean.heads import face_in_slice
+    from scantidy.clean.heads import face_in_slice
 
     grid, truth = head_scan((6, -9, 11), 0.15, 1.05, contrast)
     volume = sitk.GetArrayFromImage(grid) + np.random.default_rng(0).normal(3, 2, truth.shape)

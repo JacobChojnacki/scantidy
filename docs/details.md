@@ -1,0 +1,113 @@
+# scantidy in detail
+
+What the [README](../README.md) leaves out.
+
+## What it opens
+
+| | |
+| --- | --- |
+| Scans | DICOM, also without file extension, compressed or multi-frame; NIfTI, NRRD, MetaImage |
+| Segmentations | DICOM SEG, radiotherapy contours (RTSTRUCT), label volumes, nnU-Net and BraTS folders. Drawn on their scan, with volumes in ml |
+| Slides | Aperio SVS and other tiled TIFF. Only the visible part is read, so gigabytes open at once |
+| Photos | JPEG, PNG, TIFF, HEIC, camera raw |
+
+## Problems it finds
+
+- **Slices**: missing, uneven, repeated, damaged, cut off
+- **Patients**: the same images under two patients, one patient with two IDs, one ID for two patients
+- **Segmentations**: without their scan, outside it, on another grid, empty, or with a label that hardly any other case has
+- **Geometry**: no position, orientation or Hounsfield scale; volumes of one patient that do not fit on each other
+- **Privacy**: names in the image, a photo of the slide's label, the place where a photo was taken
+
+## Finding patients by how they were scanned
+
+Buttons above the list choose by manufacturer, scanner, tube voltage, kernel, field strength and slice thickness. “SIEMENS” and “Siemens
+Healthineers” are one manufacturer, 2.89 T and 3.0 are one field strength. *More fields* lists every other field in the files, with
+examples. Numbers, ages and dates can also be chosen by a range. Several values of one field mean “or”, several fields mean “and”.
+
+Fields outside the short list that is read when a folder is opened are read when you ask for them: from the first, middle and last file
+of a series, and from all of them if these three differ, as the tube current does. Fields inside sequences are found as well, except in
+sequences about other images. A segmentation has the settings of its scan. NIfTI files do not store any of this.
+
+*Everything of these patients* adds their other scans, slides and segmentations.
+
+## Copies
+
+**Copy without patient details.** The DICOM Basic Profile (PS3.15, table 2026c), all private fields, and a search for the patient's own
+name and IDs in what is left. Writing in ultrasound and screenshots is blacked out; other scans with writing are held back. The face is
+removed from head scans, and the skin contour that would show it is held back. Slides lose label, dates and serial numbers, while the
+tissue stays bit for bit. Whatever cannot be cleaned reliably is held back, with the reason. *Look through the copy* opens the result.
+
+**Volumes for research.** Each scan as one NIfTI file, its segmentations on the same grid with a `labels` JSON, one table of all
+volumes and one of all structures. Scans with missing or uneven slices are refused, because a NIfTI file would hide the gap.
+
+**Split.** One patient, one study and the same image, also turned, mirrored, cropped or saved again, always stay in one part. Patients
+who have several kinds of images, such as MR and slides, are spread evenly over the parts. `patients.csv` has one row per patient and one
+column per kind of image, `labels to check.csv` lists labels that do not fit their image, and a dataset card says what the data holds.
+
+When scans and slides come from two archives, one person often has two numbers. If a CSV table in the folder has both numbers in one
+row, they are joined without asking for anything, and the result names the table. A table that leaves doubt joins nobody. Patients on
+JPEG files are read from names like `sub-01`, or from `--patients who.csv` (columns `file` and `patient`). `--keep files.csv` leaves
+everyone where they were when data is added.
+
+## Command line
+
+Every command except `forget` can be limited: `--find "mr brain"` by words, and `--with` by how the scan was made.
+
+```
+scantidy check   FOLDER                 list all problems; exit code 1 if there are any
+scantidy fields  FOLDER                 list the DICOM fields in the files, with examples
+scantidy table   FOLDER OUT.csv         one row per series (--patients, --structures, --images, --photos, --statistics)
+scantidy copy    FOLDER TO              sorted copy
+scantidy share   FOLDER TO              copy without patient details (--research, --keep-faces)
+scantidy volumes FOLDER TO              NIfTI volumes with segmentations (--keep-faces)
+scantidy split   FOLDER TO              leak-free split (--shares 70 15 15, --seed, --keep, --patients, --photos)
+scantidy forget  FOLDER                 delete what scantidy remembers about a folder
+```
+
+| Example | Finds |
+| --- | --- |
+| `--with manufacturer=siemens --with voltage=120` | both have to be true |
+| `--with kernel=B30` | B30f, B30s and so on |
+| `--with thickness=..1.5` | up to 1.5 mm |
+| `--with EchoTime=80..120` | any DICOM field, by a range |
+| `--with PatientAge=65..` | 65 years or older |
+| `--with StudyDate=2024..` | since 2024 |
+| `--with ContrastBolusAgent=none` | nothing stored in this field |
+| `--with 0019,100C=1000` | a private field, by its number |
+
+`--whole-patients` adds everything else of the patients found.
+
+## In Python
+
+```python
+from scantidy.read.build import build
+from scantidy.scan import scan
+
+for series in scan("scans").series:
+    print(series.patient, series.kind, series.name, [f.text for f in series.findings], [m.name for m in series.masks])
+
+volume = build(series)[0]  # .voxels and .affine, as nibabel has them
+```
+
+## Limits
+
+- Diffusion directions are not written to NIfTI. For diffusion, use dcm2niix.
+- Of Hamamatsu, Leica and Ventana slides, no clean copy can be made yet. MIRAX slides cannot be opened.
+- Head scans in multi-frame DICOM files are held back when faces are to be hidden. *Volumes for research* can do it.
+- The search for altered copies takes about 2 minutes for 3,000 images on two cores and is left out above 20,000.
+- scantidy remembers the headers of opened folders, with patient names, unencrypted in your private application folder.
+  *Forget these folders* deletes them. `SCANTIDY_HOME` sets another place.
+- For evidence, use a hardware write blocker.
+
+## Development
+
+```
+uv run pytest
+uv run ruff check .
+uv run mypy
+uv run --group app pyinstaller packaging/scantidy.spec
+```
+
+The code follows the way of a file: `read` it, `check` it, `clean` it, `save` it, `learn` from it. `gui` only shows.
+Models and their licences: [src/scantidy/models](../src/scantidy/models/README.md). The HEIC library in the app contains x265 (GPL).

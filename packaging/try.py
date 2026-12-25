@@ -10,10 +10,12 @@ import numpy as np
 
 from pydicom.data import get_testdata_file
 
-from clapeg.read.nifti import make_nifti
+from scantidy.read.nifti import make_nifti
 
 place = Path(sys.argv[1])
-program = next(p for p in (place / "clapeg.app/Contents/MacOS/clapeg", place / "clapeg/clapeg.exe", place / "clapeg/clapeg") if p.exists())
+program = next(
+    p for p in (place / "scantidy.app/Contents/MacOS/scantidy", place / "scantidy/scantidy.exe", place / "scantidy/scantidy") if p.exists()
+)
 folder = Path(tempfile.mkdtemp())
 source, out = folder / "in", folder / "out"
 source.mkdir(), out.mkdir()

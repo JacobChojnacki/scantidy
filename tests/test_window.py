@@ -9,9 +9,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QEventLoop, QSettings, Qt, QTimer
 from PySide6.QtWidgets import QApplication
 
-from clapeg.gui import theme
-from clapeg.gui.app import Window, recent_folders
-from clapeg.gui.save import PRIVATE, SORTED, SPLIT, TABLE, SaveDialog
+from scantidy.gui import theme
+from scantidy.gui.app import Window, recent_folders
+from scantidy.gui.save import PRIVATE, SORTED, SPLIT, TABLE, SaveDialog
 
 
 def wait(until=lambda: False, limit=15000):
@@ -27,7 +27,7 @@ def wait(until=lambda: False, limit=15000):
 @pytest.fixture
 def window(tmp_path):
     app = QApplication.instance() or QApplication([])
-    app.setApplicationName("clapeg-test"), app.setOrganizationName("clapeg-test")
+    app.setApplicationName("scantidy-test"), app.setOrganizationName("scantidy-test")
     for format in (QSettings.Format.NativeFormat, QSettings.Format.IniFormat):
         QSettings.setPath(format, QSettings.Scope.UserScope, str(tmp_path / "settings"))
     QSettings().clear()
@@ -144,7 +144,7 @@ def test_forget_removes_what_was_remembered(opened, tmp_path):
 
 
 def test_all_fields(opened):
-    from clapeg.gui.fields import all_fields
+    from scantidy.gui.fields import all_fields
 
     names = [name for name, _, _ in all_fields(opened.found.library.series[0].first.path)]
     assert "Patient's Name" in names and "Pixel Spacing" in names
@@ -153,7 +153,7 @@ def test_all_fields(opened):
 def test_segmentation_is_drawn_on_its_scan_and_can_be_switched_off(window, tmp_path):
     import numpy as np
 
-    from clapeg.read.nifti import make_nifti
+    from scantidy.read.nifti import make_nifti
 
     label = np.zeros((20, 24, 12), np.uint8)
     label[4:9, 5:10, 8:10] = 1
@@ -242,7 +242,7 @@ def test_the_copy_can_be_looked_through(opened, tmp_path):
 
 
 def test_ruler_uses_round_numbers():
-    from clapeg.gui.picture import ruler_length
+    from scantidy.gui.picture import ruler_length
 
     assert [ruler_length(v) for v in (73, 0.31, 1000, 2.5)] == [50, 0.2, 1000, 2]
 
@@ -277,7 +277,7 @@ def test_patients_are_found_by_scanner_settings(opened, make_scan):
 
 
 def test_any_field_can_be_chosen_changed_and_removed(opened, make_scan):
-    from clapeg.gui.more import MoreFields
+    from scantidy.gui.more import MoreFields
 
     for i, echo in enumerate(("30", "93", "110")):
         make_scan(f"more/{i}", series=f"7.{i}", StudyInstanceUID=f"7.{i}", PatientID=f"Q{i}", EchoTime=echo, FlipAngle="9")

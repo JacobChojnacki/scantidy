@@ -3,7 +3,7 @@
 import multiprocessing
 import sys
 
-from clapeg.main import main
+from scantidy.main import main
 
 if __name__ == "__main__":
     multiprocessing.freeze_support()  # the app starts itself again to use all processor cores

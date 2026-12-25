@@ -1,4 +1,4 @@
-"""Measure clapeg on real public data. Every number in docs/results.md comes from here.
+"""Measure scantidy on real public data. Every number in docs/results.md comes from here.
 
 benchmarks/fetch.sh DATA
 uv run python benchmarks/measure.py DATA [volumes contours headers writing faces lookalikes speed]
@@ -25,21 +25,21 @@ import pydicom
 from PIL import Image as Pillow
 from PIL import ImageDraw, ImageFont
 
-from clapeg.clean.codes import Coder
-from clapeg.clean.dicom import LeakError, clean_dicom
-from clapeg.clean.header import Options
-from clapeg.clean.heads import align_head
-from clapeg.clean.volumes import empty_face
-from clapeg.clean.writing import find_text
-from clapeg.learn.recognise import find_equal, look
-from clapeg.read.build import build
-from clapeg.read.header import open_dicom
-from clapeg.read.masks import CONTOURS, contours_in, volume_of
-from clapeg.read.nifti import TYPES, Header, open_file
-from clapeg.read.pixels import load_slice
-from clapeg.read.volumes import load_volume, scan_geometry
-from clapeg.save.workers import in_workers
-from clapeg.scan import scan
+from scantidy.clean.codes import Coder
+from scantidy.clean.dicom import LeakError, clean_dicom
+from scantidy.clean.header import Options
+from scantidy.clean.heads import align_head
+from scantidy.clean.volumes import empty_face
+from scantidy.clean.writing import find_text
+from scantidy.learn.recognise import find_equal, look
+from scantidy.read.build import build
+from scantidy.read.header import open_dicom
+from scantidy.read.masks import CONTOURS, contours_in, volume_of
+from scantidy.read.nifti import TYPES, Header, open_file
+from scantidy.read.pixels import load_slice
+from scantidy.read.volumes import load_volume, scan_geometry
+from scantidy.save.workers import in_workers
+from scantidy.scan import scan
 
 NO_DICOM = {"MedNIST", "brain-tumor-classification-dataset", "covid-chestxray-dataset", "opencv_zoo", "yunet"}
 
@@ -161,7 +161,7 @@ def _clean(path: str) -> list[tuple[str, str]]:
         dataset = open_dicom(path)
         for name, value in PERSON.items():
             setattr(dataset, name, value)
-        block = dataset.private_block(0x0011, "CLAPEG TEST", create=True)
+        block = dataset.private_block(0x0011, "SCANTIDY TEST", create=True)
         block.add_new(0x01, "LO", "Zielinska Wanda MRN7734512")
         inside = pydicom.Dataset()
         inside.ScheduledProcedureStepDescription, inside.RequestedProcedureID = "Zielinska head", "MRN7734512"
@@ -296,7 +296,7 @@ def writing(data: Path) -> dict:
     }  # fmt: skip
 
 
-# ---- faces: a face finder that clapeg does not use looks at the head from the front, before and after
+# ---- faces: a face finder that scantidy does not use looks at the head from the front, before and after
 
 HEADS = r"(?i)CT_Philips|CT_AVM|CT_Electrodes|CT_pitch|MR_Gd|chris_(PD|t1|t2)|MR-head|MR-brain|CT-brain|DZ-|RegLib_C01|t1|mprage|mp-rage|space|head"
 

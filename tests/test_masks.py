@@ -10,17 +10,17 @@ from pydicom.dataset import Dataset, FileDataset, FileMetaDataset
 from pydicom.sequence import Sequence
 from pydicom.uid import ExplicitVRLittleEndian, generate_uid
 
-from clapeg.clean.header import Options
-from clapeg.learn.split import save_split
-from clapeg.read.labels import looks_like_mask, structures_of
-from clapeg.read.masks import CONTOURS, SEGMENTATION, ContourMask, fill, load_mask, volume_of
-from clapeg.read.nifti import make_nifti
-from clapeg.read.pixels import frames_of
-from clapeg.read.planes import Plane, plane_of
-from clapeg.save.private import save_without_details
-from clapeg.save.tables import save_structure_table
-from clapeg.save.volumes import save_volumes
-from clapeg.scan import scan
+from scantidy.clean.header import Options
+from scantidy.learn.split import save_split
+from scantidy.read.labels import looks_like_mask, structures_of
+from scantidy.read.masks import CONTOURS, SEGMENTATION, ContourMask, fill, load_mask, volume_of
+from scantidy.read.nifti import make_nifti
+from scantidy.read.pixels import frames_of
+from scantidy.read.planes import Plane, plane_of
+from scantidy.save.private import save_without_details
+from scantidy.save.tables import save_structure_table
+from scantidy.save.volumes import save_volumes
+from scantidy.scan import scan
 
 
 def square(x, y, size, z=0.0):

@@ -8,14 +8,14 @@ from PIL import Image as Pillow
 from pydicom.dataset import Dataset
 from pydicom.sequence import Sequence
 
-from clapeg.clean.codes import Coder
-from clapeg.clean.dicom import clean_dicom
-from clapeg.clean.header import Options, actions
-from clapeg.clean.words import safe_description
-from clapeg.save.private import save_without_details
-from clapeg.save.sorted import plan_sorted, save_sorted
-from clapeg.save.tables import cell
-from clapeg.scan import scan
+from scantidy.clean.codes import Coder
+from scantidy.clean.dicom import clean_dicom
+from scantidy.clean.header import Options, actions
+from scantidy.clean.words import safe_description
+from scantidy.save.private import save_without_details
+from scantidy.save.sorted import plan_sorted, save_sorted
+from scantidy.save.tables import cell
+from scantidy.scan import scan
 
 
 def files(folder):
@@ -205,7 +205,7 @@ def test_photo_loses_details_but_no_pixels(make_photo, tmp_path, suffix):
 
 
 def test_photo_stays_upright(tmp_path):
-    from clapeg.clean.photo import clean_jpeg
+    from scantidy.clean.photo import clean_jpeg
 
     exif = Pillow.Exif()
     exif[0x0112], exif[0x010F] = 6, "Canon"
@@ -216,7 +216,7 @@ def test_photo_stays_upright(tmp_path):
 
 
 def test_old_function_names_still_work(make_scan, tmp_path):
-    from clapeg import dicom_metadata as old
+    from scantidy import dicom_metadata as old
 
     path = make_scan("a")
     assert {"Patient", "Modality", "img_min", "img_std"} <= old.extract_dicom_meta_data(str(path)).keys()
@@ -272,7 +272,7 @@ def test_full_disk_leaves_no_half_file(make_scan, tmp_path, monkeypatch):
     def full(*_):
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr("clapeg.save.files.shutil.copystat", full)
+    monkeypatch.setattr("scantidy.save.files.shutil.copystat", full)
     result = save_sorted(library, library.series, [], tmp_path)
     assert result.saved == 0 and result.failed and not list(result.folder.rglob("*.dcm"))
 
@@ -281,7 +281,7 @@ def test_full_disk_leaves_no_half_file(make_scan, tmp_path, monkeypatch):
 def test_dates_and_names_missing_from_the_standards_table(make_scan, research):
     from pydicom.datadict import DicomDictionary
 
-    from clapeg.clean.header import action_for
+    from scantidy.clean.header import action_for
 
     path = make_scan("a")
     ds = pydicom.dcmread(path)
