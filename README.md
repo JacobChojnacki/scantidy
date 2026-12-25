@@ -75,4 +75,9 @@ patient number.
 - [In detail](docs/details.md): file types, command line, Python, limits, development
 - [How well it works](docs/results.md), and where it fails
 
+## Licence
+
+Copyright 2024-2026 Jakub Chojnacki. [Apache 2.0](LICENSE): you may use, change and share scantidy, also at work, as long as you keep the name of the
+author. The libraries and models it uses have [licences of their own](docs/details.md#development).
+
 The pictures show real, public data: radiotherapy test scans from [SlicerRtData](https://github.com/SlicerRt/SlicerRtData).

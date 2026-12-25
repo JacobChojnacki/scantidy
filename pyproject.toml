@@ -7,7 +7,8 @@ name = "scantidy"
 dynamic = ["version"]
 description = "Tidy up a folder of medical scans: see what is there, find what is wrong, and save a clean copy"
 readme = "README.md"
-license = { text = "Proprietary" }
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 authors = [
     { name = "Jakub Chojnacki", email = "jacobchojnacki@protonmail.com" },
     { name = "Arkadiusz Bryłkowski", email = "arek@wp.pl" },
