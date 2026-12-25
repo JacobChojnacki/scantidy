@@ -62,9 +62,9 @@ def test_splits_and_nnunet_leave_them_out_and_say_why(study, tmp_path, capsys): 
     assert main(["split", str(study.folder), str(tmp_path)]) == 0
     assert "1 patient skipped, as you decided" in capsys.readouterr().out
     split = next(tmp_path.glob("scantidy split*"))
-    assert "case_003" not in (split / "split.csv").read_text()
+    assert "case_003" not in (split / "split.csv").read_text(encoding="utf-8")
     assert [(r["id"], r["because"]) for r in rows_of(split / "skipped.csv")] == [("case_003", "T1 and T2 swapped")]
-    assert "case_003" not in (split / "dataset card.md").read_text()
+    assert "case_003" not in (split / "dataset card.md").read_text(encoding="utf-8")
 
     library = scan(study.folder)
     made = save_nnunet(library, kept(library, library.series), [], tmp_path)
@@ -73,8 +73,8 @@ def test_splits_and_nnunet_leave_them_out_and_say_why(study, tmp_path, capsys): 
     (tmp_path / "all").mkdir()
     assert main(["split", str(study.folder), str(tmp_path / "all"), "--all"]) == 0
     whole = next((tmp_path / "all").glob("*"))
-    assert "case_003" in (whole / "split.csv").read_text() and not (whole / "skipped.csv").exists()
-    assert json.loads((whole / "recipe.json").read_text())["skipped"] == []
+    assert "case_003" in (whole / "split.csv").read_text(encoding="utf-8") and not (whole / "skipped.csv").exists()
+    assert json.loads((whole / "recipe.json").read_text(encoding="utf-8"))["skipped"] == []
 
 
 def test_a_copy_without_patient_details_does_not_name_who_was_skipped(study, tmp_path):  # noqa: F811
@@ -161,7 +161,7 @@ def test_a_hospital_that_tells_the_answer(study, tmp_path):  # noqa: F811
     assert main(["shortcuts", str(study.folder), "--fact", "IDH"]) == 1
     result = save_split(library, library.series, [], tmp_path)
     assert any("Hospital alone tells IDH right" in n for n in result.notes)
-    assert "Hospital alone tells IDH right" in (result.folder / "dataset card.md").read_text()
+    assert "Hospital alone tells IDH right" in (result.folder / "dataset card.md").read_text(encoding="utf-8")
 
 
 def test_chance_does_not_warn():

@@ -120,7 +120,7 @@ def test_a_split_can_be_repeated_from_its_recipe(study, tmp_path, capsys):
         assert main(["split", str(study.folder), str(tmp_path / out), *options]) == 0
         parts.append(next((tmp_path / out).glob("*/split.csv")).read_text())
     assert parts[0] == parts[1] and "test" in parts[0]
-    split = json.loads(next((tmp_path / "b").glob("*/recipe.json")).read_text())["split"]
+    split = json.loads(next((tmp_path / "b").glob("*/recipe.json")).read_text(encoding="utf-8"))["split"]
     assert split == {"shares": [60, 20, 20], "seed": 7, "even": ["IDH"]}
 
 
