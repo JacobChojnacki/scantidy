@@ -10,7 +10,7 @@ skin slide ([OpenSlide CMU-1](https://openslide.cs.cmu.edu/download/openslide-te
 
 ## Start
 
-With [uv](https://docs.astral.sh/uv/), on macOS, Windows or Linux:
+With [uv](https://docs.astral.sh/uv/), on macOS 14 or newer, Windows or Linux:
 
 ```
 git clone https://github.com/JacobChojnacki/clapeg

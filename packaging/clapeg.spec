@@ -22,5 +22,5 @@ folder = COLLECT(program, work.binaries, work.datas, name="clapeg")
 if sys.platform == "darwin":
     app = BUNDLE(
         folder, name="clapeg.app", bundle_identifier="io.github.jacobchojnacki.clapeg",
-        info_plist={"NSHighResolutionCapable": True, "LSMinimumSystemVersion": "12.0"},
+        info_plist={"NSHighResolutionCapable": True, "LSMinimumSystemVersion": "14.0"},
     )  # fmt: skip
