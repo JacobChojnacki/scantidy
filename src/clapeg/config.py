@@ -1,4 +1,6 @@
-# Extracted data from DICOM files
+"""Fixed lists: which DICOM fields are read, and which files are ignored."""
+
+# Column name -> DICOM keyword. These are the fields every table and report contains.
 KEYS = {
     "Patient": "PatientID",
     "BodyPartExamined": "BodyPartExamined",
@@ -21,8 +23,56 @@ KEYS = {
     "PixelRepresentation": "PixelRepresentation",
     "RescaleIntercept": "RescaleIntercept",
     "RescaleSlope": "RescaleSlope",
-    "img_min": "img_min",
-    "img_max": "img_max",
-    "img_mean": "img_mean",
-    "img_std": "img_std",
 }
+
+# Computed from the pixels, not read from the header.
+STATISTICS = ("img_min", "img_max", "img_mean", "img_std")
+
+# Fields that change from slice to slice. They are stored per file; the rest is shared by a series.
+PER_SLICE = ("SOPInstanceUID", "InstanceNumber", "ImagePositionPatient")
+
+# Everything the scanner reads. Kept short on purpose: the full header is opened only on request.
+SCAN_KEYWORDS = tuple(
+    dict.fromkeys(
+        [
+            *KEYS.values(),
+            *PER_SLICE,
+            "SOPClassUID",
+            "PatientName",
+            "PatientBirthDate",
+            "PatientSex",
+            "PatientAge",
+            "StudyDate",
+            "StudyDescription",
+            "SeriesNumber",
+            "SeriesDescription",
+            "ProtocolName",
+            "Manufacturer",
+            "ManufacturerModelName",
+            "MagneticFieldStrength",
+            "RepetitionTime",
+            "EchoTime",
+            "InversionTime",
+            "KVP",
+            "ConvolutionKernel",
+            "SliceThickness",
+            "ContrastBolusAgent",
+            "ImageType",
+            "NumberOfFrames",
+            "BurnedInAnnotation",
+            "PatientIdentityRemoved",
+            "FrameOfReferenceUID",
+            "ImagesInAcquisition",
+            "AcquisitionNumber",
+        ]
+    )
+)
+
+IGNORED_FOLDERS = {
+    "$RECYCLE.BIN", "System Volume Information", ".Trashes", ".Trash", ".Spotlight-V100",
+    ".fseventsd", ".TemporaryItems", ".git", "__pycache__", "@eaDir",
+}  # fmt: skip
+IGNORED_FILES = {".DS_Store", "Thumbs.db", "desktop.ini", "ehthumbs.db"}
+
+SLIDE_EXTENSIONS = (".svs", ".ndpi", ".scn", ".mrxs", ".vms", ".bif")  # microscope slides, stored as huge TIFF files
+RAW_EXTENSIONS = {".cr2", ".cr3", ".nef", ".arw", ".dng", ".orf", ".rw2", ".raf", ".pef", ".srw"}

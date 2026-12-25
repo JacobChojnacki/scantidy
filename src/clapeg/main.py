@@ -1,0 +1,168 @@
+"""Command line. Without a command, the window opens."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from clapeg import __version__
+from clapeg.model import Library, Series, matches, plural
+
+
+def parser() -> argparse.ArgumentParser:
+    main = argparse.ArgumentParser(
+        prog="clapeg",
+        description="See what is in a folder of scans and photos, find what is wrong, and save a clean copy. "
+        "The folder itself is never changed.",
+        epilog="Start 'clapeg' without a command to open the window.",
+    )
+    main.add_argument("--version", action="version", version=__version__)
+    commands = main.add_subparsers(dest="command", metavar="command")
+
+    def add(name: str, text: str, target: str = "") -> argparse.ArgumentParser:
+        command = commands.add_parser(name, help=text, description=text)
+        command.add_argument("folder", help="folder, drive or CD to read")
+        if target:
+            command.add_argument("to", help=target)
+        command.add_argument("--find", default="", metavar="WORDS", help='only what contains these words, e.g. "mr brain 2024"')
+        return command
+
+    add("open", "Open the window with a folder")
+    add("check", "List all problems. Ends with code 1 when there are any")
+    table = add("table", "Save the metadata as a CSV table", "CSV file to write")
+    kind = table.add_mutually_exclusive_group()
+    kind.add_argument("--images", action="store_true", help="one row per image instead of one per series")
+    kind.add_argument("--photos", action="store_true", help="photos instead of scans")
+    table.add_argument("--statistics", action="store_true", help="with --images: add min, max, mean and std of the pixels (slower)")
+    add("copy", "Save a sorted copy, checked file by file", "folder that will contain the copy")
+    share = add("share", "Save a copy without patient details", "folder that will contain the copy")
+    share.add_argument("--research", action="store_true", help="keep sex, age, size, weight, series names and shifted dates")
+    share.add_argument("--project", default="default", help="give patients other codes than in other projects")
+    share.add_argument("--keep-faces", action="store_true", help="do not remove faces from head scans and photos")
+    split = add(
+        "split", "Divide into training, validation and test without leaks, with a dataset card", "folder that will contain the result"
+    )
+    split.add_argument("--shares", nargs=3, type=float, default=(70, 15, 15), metavar=("TRAIN", "VAL", "TEST"), help="default: 70 15 15")
+    split.add_argument("--seed", type=int, default=0, help="another number gives another split")
+    split.add_argument("--photos", action="store_true", help="divide the photos instead of the scans")
+    split.add_argument(
+        "--patients", default="", metavar="TABLE.CSV", help="who is on which picture: a CSV with the columns file and patient"
+    )
+    split.add_argument("--keep", default="", metavar="FILES.CSV", help="files.csv of an earlier split: everything in it stays where it was")
+    forget = commands.add_parser("forget", help="Delete what clapeg remembers about a folder")
+    forget.add_argument("folder")
+    return main
+
+
+def show_progress(done: int, total: int) -> None:
+    if sys.stderr.isatty() and (done % 50 == 0 or done >= total):
+        print(f"\r{done:,} of {total:,} files", end="\n" if done >= total else "", file=sys.stderr, flush=True)
+
+
+def summary(library: Library) -> str:
+    patients = len({s.patient for s in library.series if s.patient})
+    parts = [plural(len(library.series), "series", "series"), plural(library.image_count, "image")]
+    parts += [plural(patients, "patient"), plural(len(library.photos), "photo")]
+    if library.unreadable:
+        parts.append(plural(len(library.unreadable), "unreadable file"))
+    return ", ".join(parts)
+
+
+def label(series: Series) -> str:
+    return " / ".join(filter(None, (series.patient or "no patient ID", series.date, series.modality, series.name)))
+
+
+def main(arguments: list[str] | None = None) -> int:
+    options = parser().parse_args(arguments)
+    if options.command in (None, "open"):
+        from clapeg.gui.app import run
+
+        return run(getattr(options, "folder", ""))
+    try:
+        return command_line(options)
+    except (OSError, ValueError) as error:
+        print(f"clapeg: {error}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        return 130
+
+
+def command_line(options: argparse.Namespace) -> int:
+    from clapeg import export
+    from clapeg.scan import Cache, scan
+
+    if options.command == "forget":
+        import os
+
+        Cache(os.path.abspath(options.folder)).forget()
+        return 0
+
+    library = scan(options.folder, show_progress)
+    series = [s for s in library.series if matches(s.search_text(), options.find)]
+    photos = [p for p in library.photos if matches(p.search_text(), options.find)]
+    print(summary(library))
+
+    if options.command == "check":
+        found = [(label(s), f) for s in series for f in s.findings] + [(p.path, f) for p in photos for f in p.findings]
+        for name, finding in found:
+            print(f"{finding.level:8}{name}: {finding.text}")
+        for path, reason in library.unreadable:
+            print(f"problem {path}: {reason}")
+        return int(any(f.level == "problem" for _, f in found) or bool(library.unreadable))
+
+    if options.command == "table":
+        if options.photos:
+            export.save_photo_table(photos, options.to)
+        elif options.images or options.statistics:
+            export.save_image_table(series, options.to, options.statistics, show_progress)
+        else:
+            export.save_series_table(series, options.to)
+        print(f"Saved {options.to}")
+        return 0
+
+    if options.command == "split":
+        from clapeg.split import save_split
+
+        if min(options.shares) < 0 or not options.shares[0]:
+            raise ValueError("Shares must be positive numbers.")
+        result = save_split(
+            library,
+            series,
+            photos,
+            options.to,
+            tuple(options.shares),
+            options.seed,
+            options.keep,
+            options.photos,
+            options.patients,
+            show_progress,
+        )
+        for part, (groups, count) in result.counts.items():
+            print(f"{part:11}{plural(groups, 'group'):>14}{count:>9,} series or pictures")
+        for note in result.notes:
+            print(f"note: {note}")
+        print(f"Saved in {result.folder}")
+        return 0
+
+    if options.command == "copy":
+        result = export.save_sorted(library, series, photos, options.to, show_progress)
+    else:
+        from clapeg.deid import Options
+
+        chosen = Options(options.research, options.project, not options.keep_faces)
+        result = export.save_without_details(library, series, photos, options.to, chosen, show_progress)
+    print(f"{plural(result.saved, 'file')} saved in {result.folder}")
+    for text in result.changed:
+        print(text)
+    if result.left_out:
+        print(f"{plural(len(result.left_out), 'exact copy', 'exact copies')} left out")
+    for title, files in (("Held back", result.held_back), ("Failed", result.failed)):
+        for path, reason in files:
+            print(f"{title}: {path}: {reason}")
+    if result.link_table:
+        print(f"Which code belongs to which patient (keep this private): {result.link_table}")
+    return int(bool(result.failed))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

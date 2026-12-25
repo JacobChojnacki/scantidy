@@ -1,19 +1,15 @@
-from typing import (
-    Any,
-    Dict,
-)
+"""Simple numbers about the pixels of an image."""
+
+from typing import Any
 
 import numpy as np
 
 
-def extract_image_statistics(image: np.ndarray) -> Dict[str, Any]:
-    """
-    Extracts statistics from an image.
-
-    Args:
-    - image (np.ndarray): Image data.
-
-    Returns:
-    - Dict[str, Any]: Dictionary containing image statistics.
-    """
-    return {"img_min": np.min(image), "img_max": np.max(image), "img_mean": np.mean(image), "img_std": np.std(image)}
+def extract_image_statistics(image: np.ndarray) -> dict[str, Any]:
+    """Smallest, largest and mean value, and standard deviation."""
+    return {
+        "img_min": np.min(image).item(),
+        "img_max": np.max(image).item(),
+        "img_mean": float(np.mean(image, dtype=np.float64)),
+        "img_std": float(np.std(image, dtype=np.float64)),
+    }

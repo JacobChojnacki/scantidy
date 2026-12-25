@@ -1,0 +1,83 @@
+"""Decode DICOM pixels to plain arrays."""
+
+from __future__ import annotations
+
+import warnings
+
+from dataclasses import dataclass
+
+import numpy as np
+import pydicom
+
+from clapeg.model import Image
+from clapeg.nifti import is_nifti, load_volume
+from clapeg.nifti import load_slice as load_nifti_slice
+
+
+@dataclass(slots=True)
+class Slice:
+    values: np.ndarray  # rows x columns (float32), or rows x columns x 3 (uint8) in colour
+    centre: float = 0.0
+    width: float = 1.0
+    inverted: bool = False
+    aspect: float = 1.0  # height of a pixel divided by its width
+    unit: str = ""
+
+    @property
+    def colour(self) -> bool:
+        return self.values.ndim == 3
+
+    def summary(self) -> str:
+        if self.colour:
+            return "Colour image"
+        v, unit = self.values, f" {self.unit}" if self.unit else ""
+        return f"{v.min():.4g} to {v.max():.4g}{unit}, mean {v.mean():.4g}, standard deviation {v.std():.4g}"
+
+
+def load_slice(path: str, frame: int = 0) -> Slice:
+    if is_nifti(path):
+        values, tall = load_nifti_slice(path, frame)
+        low, high = np.percentile(load_volume(path)[0][::4, ::4, ::4], (0.5, 99.8))
+        return Slice(values, float(low + high) / 2, max(1e-3, float(high - low)), aspect=tall)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        dataset = pydicom.dcmread(path, force=True)
+        frames = int(dataset.get("NumberOfFrames") or 1)
+        if frames > 1:
+            values = pydicom.pixels.pixel_array(dataset, index=min(frame, frames - 1))
+        else:
+            values = dataset.pixel_array
+        kind = str(dataset.get("PhotometricInterpretation") or "")
+        if kind == "PALETTE COLOR":
+            values = pydicom.pixels.apply_color_lut(values, dataset)
+        if values.ndim == 3:
+            if values.dtype != np.uint8:
+                values = (values / max(1, int(values.max())) * 255).astype(np.uint8)
+            return Slice(values[..., :3], aspect=aspect(dataset))
+        values = np.asarray(pydicom.pixels.apply_rescale(values, dataset), dtype=np.float32)
+    centre, width = first_number(dataset.get("WindowCenter")), first_number(dataset.get("WindowWidth"))
+    if centre is None or not width or width < 1:
+        low, high = np.percentile(values[:: max(1, values.shape[0] // 256), :: max(1, values.shape[1] // 256)], (1, 99.5))
+        centre, width = float(low + high) / 2, max(1e-3, float(high - low))
+    unit = "HU" if dataset.get("Modality") == "CT" and "RescaleSlope" in dataset else ""
+    return Slice(values, centre, width, kind == "MONOCHROME1", aspect(dataset), unit)
+
+
+def aspect(dataset: pydicom.Dataset) -> float:
+    try:
+        spacing = dataset.get("PixelSpacing") or dataset.get("ImagerPixelSpacing") or dataset.get("PixelAspectRatio")
+        return float(spacing[0]) / float(spacing[1])
+    except (TypeError, IndexError, ValueError, ZeroDivisionError):
+        return 1.0
+
+
+def first_number(value: object) -> float | None:
+    try:
+        return float(value[0] if isinstance(value, pydicom.multival.MultiValue) else value)
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
+def frames_of(images: list[Image]) -> list[tuple[str, int]]:
+    """(file, frame) for everything that can be shown."""
+    return [(i.path, f) for i in images if i.get("Rows") for f in range(int(i.get("NumberOfFrames") or 1))]
