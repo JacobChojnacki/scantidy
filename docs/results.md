@@ -49,10 +49,10 @@ background where they can hardly be read.
 | At least half covered | 98.2 % |
 | Missed | 1.0 % |
 
-So of 100 such texts, 7 leave something behind. That is why every image has to be looked at before it is shared. In 319 scan series without
-known patient names, about ten were held back for writing; most of them do show some.
+So of 100 such texts, 7 leave something behind. That is why every image has to be looked at before it is shared. Of 319 scan
+series checked for writing, 9 were held back; 5 of them do show some.
 
-**Faces in head scans.** 35 volumes from 9 sources, seen from the front as a surface, before and after. A face finder that clapeg does not
+**Faces in head scans.** 35 volumes, seen from the front as a surface, before and after. A face finder that clapeg does not
 use (YuNet) judged them; 0.7 and more counts as a face.
 
 | | |
