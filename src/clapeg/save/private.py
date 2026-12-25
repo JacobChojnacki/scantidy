@@ -19,15 +19,17 @@ from clapeg.clean.codes import Coder
 from clapeg.clean.dicom import LeakError, clean_dicom
 from clapeg.clean.header import Options
 from clapeg.clean.heads import align_head
-from clapeg.clean.nifti import clean_nifti
 from clapeg.clean.photo import clean_photo
+from clapeg.clean.slides import cannot_clean, clean_slide
+from clapeg.clean.volumes import clean_volume
 from clapeg.clean.words import safe_description
 from clapeg.clean.writing import written_on_all
 from clapeg.geometry import floats, normal_of, projected
-from clapeg.model import Image, Library, Photo, Series, plural
+from clapeg.model import VOLUME_FILES, Image, Library, Photo, Series, plural
 from clapeg.read.cache import cache_folder
-from clapeg.read.nifti import is_nifti, load_volume, scan_geometry
+from clapeg.read.labels import structures_of
 from clapeg.read.pixels import frames_of, load_slice
+from clapeg.read.volumes import is_volume, load_volume, scan_geometry
 from clapeg.save.files import Result, check_target, exact_copies, finish, never, new_folder, nothing, safe_name
 from clapeg.save.tables import cell, write_csv
 from clapeg.save.workers import in_workers
@@ -40,7 +42,16 @@ def hold_back(series: Series) -> str:
     """Reason why a series cannot be cleaned at all."""
     if series.get("SOPClassUID").startswith(DOCUMENTS) or series.modality in ("SR", "DOC"):
         return "Reports and documents contain free text that cannot be cleaned safely."
+    if series.modality == "Slide":
+        return cannot_clean(series.first.path)
     return ""
+
+
+def shows_the_skin(series: Series) -> bool:
+    """Contours of the skin on a head scan: drawn in 3D, they show the face as well as the scan does."""
+    if series.modality != "RTSTRUCT":
+        return False
+    return any(re.search(r"(?i)body|skin|external|patient|outline|surface|face|head", s.name) for s in structures_of(series.first))
 
 
 def hides_text(series: Series) -> bool:
@@ -50,7 +61,7 @@ def hides_text(series: Series) -> bool:
 
 def is_head(series: Series) -> bool | None:
     """True or False if the file says so; None if it does not."""
-    if series.modality not in ("MR", "CT", "PT", "NIfTI"):
+    if series.modality not in ("MR", "CT", "PT", *VOLUME_FILES):
         return False
     said = regions_in(f"{series.get('BodyPartExamined')} {series.get('StudyDescription')} {series.name}")
     return "head" in said if said else None
@@ -99,17 +110,17 @@ def prepare_images(series: list[Series], hide_faces: bool, stop: Callable[[], bo
     meant: list[list[Series]] = []
     frames: dict[tuple, list[Series]] = defaultdict(list)
     for s in series:
-        if hides_text(s) or not s.get("Rows"):
+        if hides_text(s) or not s.get("Rows") or s.modality == "Slide" or s.is_mask:
             continue  # cleaned image by image
         shown = frames_of([i for i in s.images if not i.damaged])
-        if s.modality != "NIfTI" and shown and "MOSAIC" not in s.get("ImageType").upper():  # rows of small brains look like lines of text
+        if not s.is_volume and shown and "MOSAIC" not in s.get("ImageType").upper():  # rows of small brains look like lines of text
             jobs.append(("text", [shown[len(shown) * q // 4] for q in ((1, 2, 3) if len(shown) > 3 else (0,))]))
             meant.append([s])
         head = is_head(s)
         if not hide_faces or head is False:
             continue
-        if s.modality == "NIfTI":
-            if s.name.casefold() not in ("seg", "mask", "label", "labels"):
+        if s.is_volume:
+            if not s.is_mask:
                 jobs.append(("face", [s.first.path]))
                 meant.append([s])
         elif len(s.offsets) >= 10 and len(s.images) >= len(s.offsets):
@@ -132,7 +143,7 @@ def prepare_images(series: list[Series], hide_faces: bool, stop: Callable[[], bo
             if job[0] == "text":
                 if found:
                     reasons[key] = "There is writing in the image. Look at it first."
-            elif found is not None and found.reliable:
+            elif found is not None and found.reliable and not (found.brain_only and not is_head(s)):
                 alignments[key] = found
             elif is_head(s):
                 reasons[key] = "The face could not be removed reliably."
@@ -157,11 +168,17 @@ def _clean_one(job: tuple) -> tuple[str, str, str, int, str]:
     source, target, kind, cover_text, alignment = job
     covered = 0
     try:
+        if kind == "slide":
+            path = Path(target)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            covered = int(clean_slide(source, path))
+            with path.open("rb") as stream:
+                return source, target, hashlib.file_digest(stream, "sha256").hexdigest(), covered, ""
         if kind == "photo":
             data, suffix, covered = clean_photo(source, _options.hide_faces)
             target += suffix
-        elif is_nifti(source):
-            data = clean_nifti(source, alignment)
+        elif is_volume(source):
+            data = clean_volume(source, alignment)
         else:
             data, cleaned = clean_dicom(source, _coder, _options, cover_text, alignment)
             covered = cleaned.places
@@ -201,8 +218,15 @@ def save_without_details(
     numbers: Counter[str] = Counter()  # code -> series so far
     alignments, reasons, unclear = prepare_images(series, options.hide_faces, stop, progress)
     without_face = 0
-    for s in series:
-        if reason := hold_back(s) or reasons.get((s.uid, s.patient), ""):
+    names: dict[int, str] = {}
+    uses: Counter[tuple[str, str]] = Counter()
+    for s in sorted(series, key=lambda s: s.is_mask):  # scans first
+        reason = hold_back(s) or reasons.get((s.uid, s.patient), "")
+        shown = alignments.get((s.scan.uid, s.scan.patient)) if s.scan else None
+        has_face = s.scan is not None and (is_head(s.scan) or (shown is not None and not shown.brain_only))
+        if not reason and options.hide_faces and has_face and shows_the_skin(s):
+            reason = "It contains the outline of the skin, which shows the face."
+        if reason:
             result.held_back += [(i.path, reason) for i in s.images]
             continue
         code = coder.patient(s.patient or s.get("StudyInstanceUID") or s.first.uid or s.first.path)
@@ -212,10 +236,18 @@ def save_without_details(
         numbers[code] += 1
         alignment, cover_text = alignments.get((s.uid, s.patient)), hides_text(s)
         without_face += alignment is not None and not alignment.brain_only
-        if s.modality == "NIfTI":
-            name = safe_description(s.name).replace(" ", "_") or "volume"
-            target = work / f"Scans/NIfTI/{code}/{numbers[code]:03d}_{name}.nii.gz"
-            jobs.append((s.first.path, str(target), "nifti", False, alignment))
+        if s.is_volume:
+            name = f"{numbers[code]:03d}_{safe_description(s.name).replace(' ', '_') or 'volume'}"
+            if s.is_mask and s.scan is not None and id(s.scan) in names:
+                name = f"{names[id(s.scan)]}_mask"  # so that the two are found together again
+                uses[code, name] += 1
+                name += f"_{uses[code, name]}" if uses[code, name] > 1 else ""
+            names[id(s)] = name
+            jobs.append((s.first.path, str(work / f"Scans/NIfTI/{code}/{name}.nii.gz"), "nifti", False, alignment))
+            continue
+        if s.modality == "Slide":
+            suffix = os.path.splitext(s.first.path)[1].lower()
+            jobs.append((s.first.path, str(work / f"Slides/{code}/slide {numbers[code]:03d}{suffix}"), "slide", False, None))
             continue
         place = f"study {studies[code].index(study) + 1}/series {numbers[code]:03d}"
         folder = f"Scans/{safe_name(s.modality, 'Unknown type')}/{code}/{place}"
@@ -232,8 +264,9 @@ def save_without_details(
             jobs.append((p.path, str(work / "Photos" / f"photo {index:05d}"), "photo", False, None))
 
     rows = []
+    source_kind = {job[0]: job[2] for job in jobs}
     cleaned = in_workers(_clean_one, jobs, stop, _start_worker, (coder.secret, options))
-    text_in = faces_in = 0
+    text_in = faces_in = labels_in = 0
     for done, (source, target, digest, covered, problem) in enumerate(cleaned, 1):
         if problem.startswith("HELD "):
             result.held_back.append((source, problem[5:] + "."))
@@ -242,8 +275,10 @@ def save_without_details(
         else:
             rows.append((Path(target).relative_to(work).as_posix(), digest))
             result.saved += 1
-            is_photo = target.endswith((".jpg", ".png", ".bmp"))
-            faces_in, text_in = faces_in + (is_photo and covered > 0), text_in + (not is_photo and covered > 0)
+            what = source_kind[source]
+            labels_in += what == "slide" and covered > 0
+            faces_in += what == "photo" and covered > 0
+            text_in += what == "dicom" and covered > 0
         progress(done, len(jobs))
     result.stopped = stop() and result.saved + len(result.failed) < len(jobs)
     bare = sum(a.brain_only for a in alignments.values())
@@ -252,6 +287,7 @@ def save_without_details(
         (len(unclear), f"No head was recognised in {plural(len(unclear), 'volume')}, so nothing was removed there. Look at them."),
         (text_in, f"Writing was blacked out in {plural(text_in, 'image')}."),
         (without_face, f"The face was removed from {plural(without_face, 'head scan')}. The brain was not touched."),
+        (labels_in, f"The photo of the label was removed from {plural(labels_in, 'slide')}."),
         (faces_in, f"Faces were covered in {plural(faces_in, 'photo')}."),
     ):
         if count:

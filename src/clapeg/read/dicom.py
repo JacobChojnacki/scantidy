@@ -12,12 +12,15 @@ import pydicom
 from clapeg.config import PER_SLICE, SCAN_KEYWORDS
 from clapeg.geometry import direction, floats, projected
 from clapeg.model import Image, Record
-from clapeg.read.header import BIG_ENDIAN, DEFLATED, EXPLICIT, IMPLICIT, UNDEFINED, read_header, text
-from clapeg.read.nifti import Header
+from clapeg.read.header import BIG_ENDIAN, DEFLATED, EXPLICIT, IMPLICIT, UNDEFINED, Header, read_header, text
+from clapeg.read.masks import MASKS, describe
+from clapeg.read.planes import in_groups
 
 DICOMDIR = "1.2.840.10008.1.3.10"
 
 ENHANCED = {f"1.2.840.10008.5.1.4.1.1.{n}" for n in ("2.1", "4.1", "4.4", "128.1", "130")}  # CT, MR, colour MR, PET
+
+DOSE = "1.2.840.10008.5.1.4.1.1.481.2"
 
 SHARED_KEYWORDS = tuple(k for k in SCAN_KEYWORDS if k not in PER_SLICE)
 
@@ -32,7 +35,9 @@ def read_dicom(path: str, declared: bool = True) -> Record:
         if not any(k in values for k in ("SOPInstanceUID", "Modality", "Rows")):
             return (path, "Damaged file: no readable DICOM header") if declared else None
         fingerprint, damaged = check_pixels(stream, header, size)
-    offsets = read_frames(path, values) if values.get("SOPClassUID") in ENHANCED else []
+    kind = values.get("SOPClassUID")
+    offsets = read_frames(path, values) if kind in ENHANCED else read_dose(path) if kind == DOSE else []
+    described = describe(path) if kind in MASKS and not damaged else {}
     numbers = floats(values.get("ImagePositionPatient", ""))
     number = values.get("InstanceNumber", "")
     return Image(
@@ -41,7 +46,7 @@ def read_dicom(path: str, declared: bool = True) -> Record:
         uid=values.get("SOPInstanceUID", ""),
         number=int(number) if re.fullmatch(r"-?\d+", number) else None,
         position=tuple(numbers) if len(numbers) == 3 else None,
-        tags={k: values[k] for k in SHARED_KEYWORDS if k in values},
+        tags={k: values[k] for k in SHARED_KEYWORDS if k in values} | described,
         print_=fingerprint,
         damaged=damaged,
         offsets=offsets,
@@ -61,24 +66,25 @@ def read_frames(path: str, values: dict[str, str]) -> list[float]:
         dataset = pydicom.dcmread(path, stop_before_pixels=True, specific_tags=groups)
         shared = (dataset.get(groups[0]) or [{}])[0]
 
-        def find(frame, group: str, keyword: str) -> str:
-            for place in (frame, shared):
-                if place and (inner := place.get(group)):
-                    if value := text(inner[0], keyword):
-                        return value
-            return ""
-
         frames = list(dataset.get(groups[1]) or [])
-        directions = {find(f, "PlaneOrientationSequence", "ImageOrientationPatient") for f in frames}
+        directions = {in_groups(f, shared, "PlaneOrientationSequence", "ImageOrientationPatient") for f in frames}
         for group, keyword in (("PixelMeasuresSequence", "PixelSpacing"), ("PixelMeasuresSequence", "SliceThickness")):
-            if frames and (value := find(frames[0], group, keyword)):
+            if frames and (value := in_groups(frames[0], shared, group, keyword)):
                 values.setdefault(keyword, value)
         normal = direction(next(iter(directions))) if len(directions) == 1 else None
         if not normal:
             return []
         values.setdefault("ImageOrientationPatient", next(iter(directions)))
-        places = [floats(find(f, "PlanePositionSequence", "ImagePositionPatient")) for f in frames]
+        places = [floats(in_groups(f, shared, "PlanePositionSequence", "ImagePositionPatient")) for f in frames]
     return [round(projected(p, normal), 2) for p in places] if all(len(p) == 3 for p in places) else []
+
+
+def read_dose(path: str) -> list[float]:
+    """Planes of a radiation dose, in mm from the first."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        dataset = pydicom.dcmread(path, stop_before_pixels=True, force=True, specific_tags=["GridFrameOffsetVector"])
+    return [round(v, 2) for v in floats(text(dataset, "GridFrameOffsetVector"))]
 
 
 def check_pixels(stream, header: Header, size: int) -> tuple[str, str]:

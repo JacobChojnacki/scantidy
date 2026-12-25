@@ -8,6 +8,8 @@ from typing import Any
 
 PROBLEM, NOTE = "problem", "note"
 
+VOLUME_FILES = ("NIfTI", "NRRD", "MetaImage")  # one file, one volume
+
 
 @dataclass(slots=True, frozen=True)
 class Finding:
@@ -46,6 +48,8 @@ class Series:
     findings: list[Finding] = field(default_factory=list)
     offsets: list[float] = field(default_factory=list)  # mm along the scan axis, one per distinct position
     gaps: list[tuple[float, float]] = field(default_factory=list)
+    masks: list[Series] = field(default_factory=list, repr=False)  # segmentations drawn on this scan
+    scan: Series | None = field(default=None, repr=False)  # for a segmentation: the scan it was drawn on
 
     @property
     def first(self) -> Image:
@@ -61,6 +65,14 @@ class Series:
     @property
     def modality(self) -> str:
         return self.get("Modality")
+
+    @property
+    def is_volume(self) -> bool:
+        return self.modality in VOLUME_FILES
+
+    @property
+    def is_mask(self) -> bool:
+        return bool(self.get("Structures"))
 
     @property
     def name(self) -> str:
@@ -89,10 +101,10 @@ class Series:
     def search_text(self) -> str:
         keys = (
             "PatientID PatientName Modality BodyPartExamined SeriesDescription ProtocolName StudyDescription "
-            "Manufacturer ManufacturerModelName StudyDate SeriesNumber ContrastBolusAgent"
+            "Manufacturer ManufacturerModelName StudyDate SeriesNumber ContrastBolusAgent Structures"
         )
         words = [self.get(k) for k in keys.split()]
-        words.append(self.first.path if self.modality == "NIfTI" else "")
+        words.append(self.first.path if self.is_volume else "")
         return " ".join([*words, self.date, *(f.text for f in self.findings), self.first.path]).casefold()
 
 

@@ -33,12 +33,16 @@ def parser() -> argparse.ArgumentParser:
     kind = table.add_mutually_exclusive_group()
     kind.add_argument("--images", action="store_true", help="one row per image instead of one per series")
     kind.add_argument("--photos", action="store_true", help="photos instead of scans")
+    kind.add_argument("--structures", action="store_true", help="what is marked in the segmentations, with volumes in ml")
     table.add_argument("--statistics", action="store_true", help="with --images: add min, max, mean and std of the pixels (slower)")
     add("copy", "Save a sorted copy, checked file by file", "folder that will contain the copy")
     share = add("share", "Save a copy without patient details", "folder that will contain the copy")
     share.add_argument("--research", action="store_true", help="keep sex, age, size, weight, series names and shifted dates")
     share.add_argument("--project", default="default", help="give patients other codes than in other projects")
     share.add_argument("--keep-faces", action="store_true", help="do not remove faces from head scans and photos")
+    volumes = add("volumes", "Save scans as NIfTI, with their segmentations on the same grid", "folder that will contain the volumes")
+    volumes.add_argument("--project", default="default", help="give patients other codes than in other projects")
+    volumes.add_argument("--keep-faces", action="store_true", help="do not remove faces from head scans")
     split = add(
         "split", "Divide into training, validation and test without leaks, with a dataset card", "folder that will contain the result"
     )
@@ -91,7 +95,8 @@ def command_line(options: argparse.Namespace) -> int:
     from clapeg.read.cache import Cache
     from clapeg.save.private import save_without_details
     from clapeg.save.sorted import save_sorted
-    from clapeg.save.tables import save_image_table, save_photo_table, save_series_table
+    from clapeg.save.tables import save_image_table, save_photo_table, save_series_table, save_structure_table
+    from clapeg.save.volumes import save_volumes
     from clapeg.scan import scan
 
     if options.command == "forget":
@@ -116,6 +121,8 @@ def command_line(options: argparse.Namespace) -> int:
     if options.command == "table":
         if options.photos:
             save_photo_table(photos, options.to)
+        elif options.structures:
+            save_structure_table(series, options.to)
         elif options.images or options.statistics:
             save_image_table(series, options.to, options.statistics, show_progress)
         else:
@@ -152,8 +159,10 @@ def command_line(options: argparse.Namespace) -> int:
     else:
         from clapeg.clean.header import Options
 
-        chosen = Options(options.research, options.project, not options.keep_faces)
-        result = save_without_details(library, series, photos, options.to, chosen, show_progress)
+        volumes = options.command == "volumes"
+        chosen = Options(volumes or options.research, options.project, not options.keep_faces)
+        save = save_volumes if volumes else save_without_details
+        result = save(library, series, photos, options.to, chosen, show_progress)
     print(f"{plural(result.saved, 'file')} saved in {result.folder}")
     for text in result.changed:
         print(text)

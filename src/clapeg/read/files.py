@@ -5,11 +5,13 @@ from __future__ import annotations
 import os
 import struct
 
-from clapeg.config import RAW_EXTENSIONS, SLIDE_EXTENSIONS
+from clapeg.config import ARCHIVES, RAW_EXTENSIONS
 from clapeg.model import Record
 from clapeg.read.dicom import read_dicom
-from clapeg.read.nifti import is_nifti, read_nifti
+from clapeg.read.nifti import is_nifti
 from clapeg.read.photo import read_photo
+from clapeg.read.slides import SEVERAL_FILES, is_slide, read_slide
+from clapeg.read.volumes import read_volume
 
 
 def read_file(path: str) -> Record:
@@ -19,14 +21,18 @@ def read_file(path: str) -> Record:
             head = stream.read(132)
     except OSError as error:
         return path, f"Cannot be opened: {error.strerror or error}"
-    if path.lower().endswith(SLIDE_EXTENSIONS):
-        return path, "Microscope slides cannot be shown yet"
+    if path.lower().endswith(ARCHIVES):
+        return path, "A packed folder. Unpack it first, then open the folder again"
+    if path.lower().endswith(SEVERAL_FILES):
+        return path, "Slides of this kind cannot be read yet"
     kind = sniff(head, path)
     try:
-        if kind == "nifti":
-            return read_nifti(path)
+        if kind == "volume":
+            return read_volume(path)
         if kind == "dicom":
             return read_dicom(path, declared=head[128:132] == b"DICM")
+        if kind == "TIFF" and is_slide(path):
+            return read_slide(path)
         if kind:
             return read_photo(path, kind)
     except Exception as error:  # a broken file must never stop the scan
@@ -38,14 +44,16 @@ def sniff(head: bytes, path: str) -> str:
     if head[128:132] == b"DICM":
         return "dicom"
     if is_nifti(path) and (head[:2] == b"\x1f\x8b" or head[:4] in (b"\x5c\x01\0\0", b"\0\0\x01\x5c", b"\x1c\x02\0\0", b"\0\0\x02\x1c")):
-        return "nifti"
+        return "volume"
+    if head.startswith(b"NRRD0") or (path.lower().endswith((".mha", ".mhd")) and b"=" in head[:40]):
+        return "volume"
     if head.startswith(b"\xff\xd8\xff"):
         return "JPEG"
     if head.startswith(b"\x89PNG\r\n\x1a\n"):
         return "PNG"
     if head.startswith((b"GIF87a", b"GIF89a")):
         return "GIF"
-    if head[:4] in (b"II*\x00", b"MM\x00*", b"IIRO", b"IIU\x00") or head.startswith(b"FUJIFILMCCD-RAW"):
+    if head[:4] in (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+", b"IIRO", b"IIU\x00") or head.startswith(b"FUJIFILMCCD-RAW"):
         return "RAW" if os.path.splitext(path)[1].lower() in RAW_EXTENSIONS else "TIFF"
     if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
         return "WEBP"

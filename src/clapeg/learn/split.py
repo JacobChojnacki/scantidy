@@ -11,7 +11,6 @@ from __future__ import annotations
 import csv
 import hashlib
 import os
-import re
 
 from collections import Counter, defaultdict
 from collections.abc import Callable
@@ -93,7 +92,7 @@ def save_split(
     for case in cases:
         if isinstance(case.item, Series):
             frames = frames_of(case.item.images)
-            is_mask = case.item.modality == "NIfTI" and re.fullmatch("(?i)seg|mask|labels?", case.item.name)
+            is_mask = case.item.is_mask
             jobs.append(("scan", [] if is_mask else [frames[len(frames) * q // 4] for q in (2, 1, 3)]))
         else:
             jobs.append(("photo", [case.item.path]))

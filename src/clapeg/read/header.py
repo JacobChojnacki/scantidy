@@ -188,7 +188,7 @@ def read_carefully(stream: BinaryIO) -> Header:
         at, head = stream.tell(), stream.read(12)
         if len(head) >= 8:
             order = ">" if syntax == BIG_ENDIAN or head[:2] == b"\x7f\xe0" else "<"
-            wide = head[4:6].isalpha() and len(head) == 12
+            wide = head[4:6] in (b"OW", b"OB", b"OF", b"OD") and len(head) == 12  # else the length itself can look like letters
             header.begin = at + (12 if wide else 8)
             header.length = struct.unpack(order + "I", head[8:12] if wide else head[4:8])[0]
     return header
@@ -205,3 +205,14 @@ def text(dataset: pydicom.Dataset, keyword: str) -> str:
     if isinstance(value, (MultiValue, list, tuple)):
         value = "\\".join(str(v) for v in value)
     return tidy(str(value))
+
+
+def open_dicom(path: str, **options) -> pydicom.Dataset:
+    """The whole file. Old files do not say how their pixels are stored; the header gives it away."""
+    dataset = pydicom.dcmread(path, force=True, **options)
+    if not hasattr(dataset, "file_meta"):
+        dataset.file_meta = pydicom.dataset.FileMetaDataset()
+    if not dataset.file_meta.get("TransferSyntaxUID"):
+        implicit, little = dataset.original_encoding
+        dataset.file_meta.TransferSyntaxUID = pydicom.uid.UID(IMPLICIT if implicit else EXPLICIT if little else BIG_ENDIAN)
+    return dataset

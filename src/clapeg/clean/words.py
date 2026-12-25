@@ -23,12 +23,24 @@ SAFE_WORDS = frozenset(
     window kernel sharp smooth standard std recon reconstruction reformat thin thick slice slices iso isotropic mm sms ap pa
     lat lateral left right l r supine prone inspiration expiration breath hold breathhold free breathing ac nac attn corrected
     uncorrected fdg psma tracer dose low high res resolution routine protocol screening followup baseline and of the
+    ptv ctv gtv itv oar core edema oedema enhancing necrosis necrotic background label roi contour external margin ring boost
+    lens eye eyes optic nerve nerves chiasm parotid submandibular gland larynx pharynx trachea esophagus oesophagus rectum bowel
+    colon stomach duodenum gallbladder adrenal vertebra vertebrae disc disk cord spinal canal brainstem stem cerebellum
+    ventricle ventricles hippocampus thyroid ribs rib muscle artery vein aortic valve atrium atria ventral dorsal ureter urethra
+    seminal vesicles testis ovary lymph node nodes gray grey matter white csf cortex thalamus putamen caudate lobe upper lower
+    target superior inferior anterior posterior medial edge isocenter reference structure nodule cyst plaque
     tumor tumour glioma stroke trauma metastasis metastases lesion seg segmentation mask
     """.split()
 )
 
 SAFE_PATTERN = re.compile(
     r"b\d{1,4}|\d{1,2}|\d(\.\d{1,2})|\d{1,2}(\.\d{1,2})?mm|t[12]w?|te\d{1,3}|\d{1,3}x\d{1,3}|\d{2,3}kv|i\d{2}f?|b\d{2}[fs]|dir\d{1,3}|\d{1,3}dir"
+)
+
+# Written where a name was removed before. They point to nobody, and "patient" also stands in our own notes.
+PLACEHOLDERS = frozenset(
+    "patient patients subject anonymous anonymized anonymised anon anonym anonymus removed deleted unknown none null name noname "
+    "test phantom example sample case study demo dicom deidentified hidden xxx xxxx empty default volunteer control".split()
 )
 
 TITLES = {"dr", "mr", "mrs", "ms", "miss", "prof", "professor", "sir", "pan", "pani", "sig", "for", "by", "patient", "pat", "name"}
@@ -56,7 +68,7 @@ def identifiers(dataset: Dataset) -> list[str]:
     found: set[str] = set()
 
     def visit(level: Dataset) -> None:
-        for tag in level.keys():
+        for tag in level.keys():  # noqa: SIM118  (a dataset yields elements, not tags)
             try:
                 element = level[tag]
             except Exception:
@@ -73,7 +85,7 @@ def identifiers(dataset: Dataset) -> list[str]:
                 found.update(v.strip() for v in str(element.value or "").split("\\") if len(v.strip()) >= 4)
 
     visit(dataset)
-    return sorted(found)
+    return sorted(k for k in found if not set(k.casefold().split()) <= PLACEHOLDERS)
 
 
 def contains_known(value: str, known: list[str]) -> bool:

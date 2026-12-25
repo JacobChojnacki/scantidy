@@ -1,0 +1,181 @@
+"""Scans as NIfTI volumes, each with its segmentation on the same grid: what training code and nnU-Net expect.
+
+Patients get codes, as in the copy without patient details, and nothing from the original header is written.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+
+from collections import Counter
+from collections.abc import Callable
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+
+from clapeg.clean.codes import Coder
+from clapeg.clean.header import Options
+from clapeg.clean.heads import Alignment, align_head
+from clapeg.clean.volumes import face_region, pack
+from clapeg.clean.words import safe_description
+from clapeg.model import Library, Photo, Series, plural
+from clapeg.read.build import Volume, build
+from clapeg.read.labels import structures_of
+from clapeg.read.masks import load_mask, stack_layers
+from clapeg.read.nifti import make_nifti
+from clapeg.read.volumes import load_volume
+from clapeg.save.files import Result, check_target, finish, never, new_folder, nothing
+from clapeg.save.private import is_head
+from clapeg.save.tables import write_csv
+from clapeg.save.workers import in_workers
+from clapeg.scan import Progress
+
+FACTS = {
+    "type": "Modality", "field strength (T)": "MagneticFieldStrength", "repetition time (ms)": "RepetitionTime",
+    "echo time (ms)": "EchoTime", "tube voltage (kV)": "KVP", "kernel": "ConvolutionKernel", "manufacturer": "Manufacturer",
+    "scanner": "ManufacturerModelName", "sex": "PatientSex",
+}  # fmt: skip
+SCANS = ("CT", "MR", "PT", "NM", "RTDOSE")
+
+
+def save_volumes(
+    library: Library, series: list[Series], photos: list[Photo], parent: str | os.PathLike, options: Options | None = None,
+    progress: Progress = nothing, stop: Callable[[], bool] = never,
+) -> Result:  # fmt: skip
+    from clapeg.save.private import save_link_table
+
+    options = options or Options()
+    check_target(library, parent, 2 * sum(s.size for s in series))
+    coder = Coder.for_project(options.project)
+    result = Result(new_folder(parent, f"clapeg volumes {date.today()}"))
+    work = result.folder.with_name(result.folder.name + " (incomplete)")
+    work.mkdir()
+
+    patients: dict[str, tuple[str, str]] = {}
+    numbers: Counter[str] = Counter()
+    jobs, facts = [], []
+    for s in series:
+        if s.is_mask or not (s.is_volume or s.modality in SCANS):
+            continue
+        code = coder.patient(s.patient or s.get("StudyInstanceUID") or s.first.uid or s.first.path)
+        patients[code] = (s.patient, s.get("PatientName"))
+        numbers[code] += 1
+        name = re.sub(r"\W+", "_", safe_description(s.name)).strip("_")
+        name = name if re.search("[A-Za-z]{2}", name) else s.modality
+        base = f"{code}/{numbers[code]:03d}_{name}"
+        look_for_face = options.hide_faces and is_head(s) is not False
+        masks = [m for m in s.masks if m.scan is s or not s.is_volume or m.patient] if s.modality != "RTDOSE" else []
+        jobs.append((s, masks, str(work / base), look_for_face, is_head(s) is True))
+        facts.append({"patient": code} | {k: s.get(v) for k, v in FACTS.items()})
+
+    rows, structures, without_face, unclear = [], [], 0, 0
+    for done, ((s, *_), known, (files, notes, problem, head)) in enumerate(zip(jobs, facts, in_workers(_save_one, jobs, stop)), 1):
+        if problem:
+            result.held_back.append((s.first.path, problem))
+        for path, shape, spacing, kind, marked in files:
+            file = Path(path).relative_to(work).as_posix()
+            size = " x ".join(str(n) for n in shape)
+            rows.append([file, kind, known["patient"], size, " x ".join(f"{v:.3g}" for v in spacing), *list(known.values())[1:]])
+            structures += [[file, known["patient"], number, name, f"{ml:.3f}"] for number, name, ml in marked]
+            result.saved += 1
+        result.held_back += [(s.first.path, note) for note in notes]
+        without_face, unclear = without_face + (head == "removed"), unclear + (head == "unclear")
+        progress(done, len(jobs))
+    result.stopped = stop() and len(rows) < len(jobs)
+    header = ["file", "kind", "patient", "size", "voxel size (mm)", *FACTS]
+    write_csv(work / "volumes.csv", header, rows)
+    if structures:
+        write_csv(work / "structures.csv", ["file", "patient", "value", "structure", "volume (ml)"], structures)
+        result.changed.append(f"{plural(len({r[0] for r in structures}), 'segmentation')} saved on the grid of the scan.")
+    if without_face:
+        result.changed.append(f"The face was removed from {plural(without_face, 'head scan')}. The brain was not touched.")
+    if unclear:
+        result.changed.append(f"No head was recognised in {plural(unclear, 'volume')}, so nothing was removed there. Look at them.")
+    if patients:
+        result.link_table = save_link_table(options.project, patients)
+    finish(work, result)
+    return result
+
+
+def _save_one(job: tuple) -> tuple[list, list[str], str, str]:
+    """Runs in a worker process: (saved files, notes, reason why nothing was saved, what was done with the face)."""
+    series, masks, base, look_for_face, sure = job
+    files: list = []
+    notes: list[str] = []
+    try:
+        volumes = _from_file(series) if series.is_volume else build(series)
+        head = ""
+        for volume in volumes:
+            voxels = volume.voxels
+            alignment = None
+            if look_for_face and min(voxels.shape[:3]) >= 10:
+                alignment = _find_head(volume)
+                if alignment.reliable:
+                    head = "" if alignment.brain_only else "removed"
+                elif sure:
+                    return files, notes, "The face could not be removed reliably.", ""
+                else:
+                    alignment, head = None, "unclear"
+            face = None
+            if alignment is not None and not alignment.brain_only:
+                face = face_region(voxels.shape[:3], volume.affine, alignment)
+                voxels = np.array(voxels)
+                voxels[face] = voxels[..., 0].min() if voxels.ndim > 3 else voxels.min()
+            target = Path(f"{base}{volume.suffix}.nii.gz")
+            files.append((_write(target, voxels, volume), voxels.shape, volume.zooms[:3], "scan", []))
+            for number, mask in enumerate(masks, 1):
+                more = f"_{number}" if len(masks) > 1 else ""
+                files += _save_mask(mask, volume, face, f"{base}{volume.suffix}_mask{more}", notes)
+        return files, notes, "", head
+    except ValueError as error:
+        return files, notes, str(error), ""
+    except Exception as error:
+        return files, notes, str(error)[:200] or type(error).__name__, ""
+
+
+def _from_file(series: Series) -> list[Volume]:
+    voxels, grid = load_volume(series.first.path)
+    if grid.slope != 1 or grid.shift:
+        voxels = (voxels * grid.slope + grid.shift).astype(np.float32)
+    return [Volume(voxels, grid.affine)]
+
+
+def _find_head(volume: Volume) -> Alignment:
+    voxels = volume.voxels[..., 0] if volume.voxels.ndim > 3 else volume.voxels
+    lps = np.diag([-1, -1, 1, 1]) @ volume.affine
+    spacing = np.maximum(np.linalg.norm(lps[:3, :3], axis=0), 1e-6)
+    return align_head(voxels.transpose(2, 1, 0), lps[:3, 3], spacing, (lps[:3, :3] / spacing).ravel())
+
+
+def _save_mask(mask: Series, volume: Volume, face: np.ndarray | None, base: str, notes: list[str]) -> list:
+    names = {s.number: s.name for s in structures_of(mask.first)}
+    loaded = load_mask(mask.first.path)
+    layers = [v.transpose(2, 1, 0) for v in stack_layers(loaded, [volume.plane(k) for k in range(volume.voxels.shape[2])])]
+    if not layers:
+        notes.append(f"The segmentation “{mask.name}” marks nothing in this scan.")
+        return []
+    files = []
+    ml = float(abs(np.linalg.det(volume.affine[:3, :3]))) / 1000
+    for number, layer in enumerate(layers, 1):
+        if face is not None:
+            layer[face] = 0  # the outline of the skin shows the face as well
+        counts = np.bincount(layer.ravel(order="K"))
+        marked = [
+            (int(n), safe_description(names.get(int(n), "")) or f"Label {n}", int(counts[n]) * ml) for n in np.flatnonzero(counts) if n
+        ]
+        target = Path(f"{base}{f'_{number}' if len(layers) > 1 else ''}.nii.gz")
+        files.append((_write(target, layer, volume), layer.shape, volume.zooms[:3], "segmentation", marked))
+        labels = {"background": 0} | {name if [m[1] for m in marked].count(name) == 1 else f"{name} {n}": n for n, name, _ in marked}
+        target.with_name(target.name.removesuffix(".nii.gz") + ".json").write_text(
+            json.dumps({"labels": labels}, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+    return files
+
+
+def _write(target: Path, voxels: np.ndarray, volume: Volume) -> str:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(pack(make_nifti(voxels, volume.affine, volume.zooms), 2 if voxels.dtype == np.uint8 else 5))
+    return str(target)

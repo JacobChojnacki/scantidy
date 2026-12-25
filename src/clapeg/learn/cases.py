@@ -48,7 +48,7 @@ def make_cases(library: Library, series: list[Series], photos: list[Photo], pati
     for s in series:
         if not s.get("Rows"):
             continue  # reports, plans and other files without an image
-        if s.modality == "NIfTI":
+        if s.is_volume:
             facts = {
                 "volume": s.name, "image size": f"{s.get('Columns')} x {s.get('Rows')} x {s.get('NumberOfFrames')}",
                 "voxel size": " x ".join([*s.get("PixelSpacing").split("\\"), s.get("SliceThickness")]),

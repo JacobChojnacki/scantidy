@@ -10,7 +10,8 @@ from datetime import date
 
 from clapeg import __version__
 from clapeg.model import Library, Photo, Series
-from clapeg.save.files import Result, check_target, copy_checked, exact_copies, finish, never, new_folder, nothing, now_utc, safe_name
+from clapeg.read.volumes import data_file
+from clapeg.save.files import Result, check_target, copy_checked, exact_copies, finish, never, new_folder, nothing, now_utc, safe_name, tag
 from clapeg.save.tables import write_csv
 from clapeg.scan import Progress
 
@@ -43,15 +44,26 @@ def plan_sorted(series: Iterable[Series], photos: Iterable[Photo]) -> list[tuple
         folder, count = path, 2
         while folders.setdefault(folder.casefold(), s.uid) != s.uid:
             folder, count = f"{path} ({count})", count + 1
-        if s.modality == "NIfTI":
+        if s.is_volume:
             name = os.path.basename(s.first.path)
-            suffix = ".nii.gz" if name.lower().endswith(".gz") else ".nii"
+            if data := data_file(s.first.path):  # the header names its data file, so both keep their names in a folder of their own
+                place = (
+                    f"Scans/{s.modality}/{safe_name(s.patient, 'No patient')}/{safe_name(os.path.splitext(name)[0], 'volume')} {tag(s.uid)}"
+                )
+                for part in (s.first.path, data):
+                    add(part, place, *os.path.splitext(os.path.basename(part)))
+                continue
+            suffix = ".nii.gz" if name.lower().endswith(".nii.gz") else os.path.splitext(name)[1]
             add(
                 s.first.path,
-                "/".join(("Scans/NIfTI", safe_name(s.patient, "No patient"))),
+                "/".join((f"Scans/{s.modality}", safe_name(s.patient, "No patient"))),
                 safe_name(name[: -len(suffix)], "volume"),
                 suffix,
             )
+            continue
+        if s.modality == "Slide":
+            name, suffix = os.path.splitext(os.path.basename(s.first.path))
+            add(s.first.path, "/".join(("Slides", safe_name(s.patient, "No patient"))), safe_name(name, "slide"), suffix.lower())
             continue
         digits = max(4, len(str(len(s.images))))
         for index, image in enumerate(s.images, 1):

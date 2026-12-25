@@ -35,7 +35,7 @@ def test_copies_are_identical_and_listed(make_scan, tmp_path):
     source = make_scan("a")
     library = scan(make_scan.folder)
     result = save_sorted(library, library.series, [], tmp_path)
-    (row,) = csv.DictReader(open(result.folder / "files.csv", encoding="utf-8-sig"))
+    (row,) = csv.DictReader((result.folder / "files.csv").read_text("utf-8-sig").splitlines())
     assert (result.folder / row["file"]).read_bytes() == source.read_bytes()
     assert row["original"] == str(source) and len(row["sha256"]) == 64
 

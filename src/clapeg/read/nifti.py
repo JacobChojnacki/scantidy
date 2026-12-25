@@ -7,12 +7,9 @@ import os
 import struct
 import zlib
 
-from functools import lru_cache
+from dataclasses import dataclass
 
 import numpy as np
-
-from clapeg.model import Image
-from clapeg.read.names import patient_from_path, series_name
 
 NAMES = (".nii", ".nii.gz")
 
@@ -31,7 +28,29 @@ def open_file(path: str):
     return gzip.open(path) if packed else open(path, "rb")
 
 
-class Header:
+@dataclass(eq=False)
+class Grid:
+    """Size and place of a volume."""
+
+    shape: tuple[int, ...]
+    zooms: tuple[float, ...]  # mm per voxel
+    affine: np.ndarray  # voxel to patient, as NIfTI counts: right, front, head
+    slope: float = 1.0
+    shift: float = 0.0
+    oriented: bool = True
+
+    def axes(self) -> list[tuple[int, int]]:
+        """For right, front and head of the patient: which array axis, and its direction."""
+        steps = self.affine[:3, :3] / np.maximum(np.linalg.norm(self.affine[:3, :3], axis=0), 1e-9)
+        left, found = [0, 1, 2], {}
+        for _ in range(3):
+            world, axis = max(((w, a) for w in range(3) if w not in found for a in left), key=lambda wa: abs(steps[wa]))
+            found[world] = (axis, 1 if steps[world, axis] >= 0 else -1)
+            left.remove(axis)
+        return [found[w] for w in range(3)]
+
+
+class Header(Grid):
     """The parts of a NIfTI-1 or NIfTI-2 header that are needed here."""
 
     def __init__(self, data: bytes) -> None:
@@ -79,19 +98,9 @@ class Header:
     def voxel_bytes(self) -> int:
         return np.dtype(TYPES[self.code]).itemsize if self.code in TYPES else {32: 8, 128: 3, 1792: 16, 2304: 4}.get(self.code, 0)
 
-    def axes(self) -> list[tuple[int, int]]:
-        """For right, front and top of the patient: which array axis, and its direction."""
-        steps = self.affine[:3, :3] / np.maximum(np.linalg.norm(self.affine[:3, :3], axis=0), 1e-9)
-        left, found = [0, 1, 2], {}
-        for _ in range(3):
-            world, axis = max(((w, a) for w in range(3) if w not in found for a in left), key=lambda wa: abs(steps[wa]))
-            found[world] = (axis, 1 if steps[world, axis] >= 0 else -1)
-            left.remove(axis)
-        return [found[w] for w in range(3)]
 
-
-def read_nifti(path: str, root: str = "") -> Image:
-    """Header only; a cut-off .nii.gz is recognised by the length stored in its last bytes."""
+def read_header(path: str) -> tuple[Header, str, str]:
+    """Header, what is damaged, and a fingerprint. A cut-off .nii.gz is recognised by the length stored in its last bytes."""
     size = os.path.getsize(path)
     with open_file(path) as stream:
         packed = isinstance(stream, gzip.GzipFile)
@@ -112,30 +121,10 @@ def read_nifti(path: str, root: str = "") -> Image:
         damaged = f"The file is cut short: {100 * size // expected}% is present"
     elif packed:
         print_ = f"gz{checksum:08x}{length:08x}"  # gzip already stored a checksum of the whole content
-    (right, _), (front, _), (top, _) = header.axes()
-    zoom = header.zooms
-    patient = patient_from_path(path)
-    tags = {
-        "Modality": "NIfTI",
-        "PatientID": patient,
-        "SeriesInstanceUID": f"nifti:{path}",
-        "SeriesDescription": series_name(path, patient),
-        "Rows": str(header.shape[front]),
-        "Columns": str(header.shape[right]),
-        "NumberOfFrames": str(header.shape[top]),
-        "PixelSpacing": f"{zoom[front]:.4g}\\{zoom[right]:.4g}",
-        "SliceThickness": f"{zoom[top]:.4g}",
-        "Grid": " ".join(f"{round(float(v), 2) + 0.0:g}" for v in (*header.shape[:3], *header.affine[:3].ravel())),  # + 0.0: no "-0",
-    }
-    if len(header.shape) > 3 and header.shape[3] > 1:
-        tags["NumberOfTemporalPositions"] = str(header.shape[3])
-    if not header.oriented:
-        tags["NoOrientation"] = "YES"
-    return Image(path, size, "", None, None, {k: v for k, v in tags.items() if v}, print_, damaged)
+    return header, damaged, print_
 
 
-@lru_cache(maxsize=2)
-def _volume(path: str, changed: int) -> tuple[np.ndarray, Header]:
+def read_voxels(path: str) -> tuple[np.ndarray, Header]:
     with open_file(path) as stream:
         data = stream.read()
     header = Header(data)
@@ -146,25 +135,23 @@ def _volume(path: str, changed: int) -> tuple[np.ndarray, Header]:
     return voxels.reshape(header.shape[:3], order="F"), header
 
 
-def load_volume(path: str) -> tuple[np.ndarray, Header]:
-    return _volume(path, os.stat(path).st_mtime_ns)
-
-
-def load_slice(path: str, index: int) -> tuple[np.ndarray, float]:
-    """One axial slice as radiologists see it (front up, patient's right on the left), and its pixel aspect."""
-    voxels, header = load_volume(path)
-    (right, x), (front, y), (top, z) = header.axes()
-    ordered = voxels.transpose(front, right, top)
-    index = min(index, ordered.shape[2] - 1)
-    part = ordered[:, :, index if z > 0 else ordered.shape[2] - 1 - index]
-    part = part[::-1] if y > 0 else part  # first row: front
-    part = part[:, ::-1] if x > 0 else part  # first column: patient's right
-    values = part.astype(np.float32) * header.slope + header.shift
-    return np.nan_to_num(values), header.zooms[front] / header.zooms[right]
-
-
-def scan_geometry(header: Header) -> tuple[list, list, list]:
-    """Origin, spacing and direction as ITK expects them (LPS)."""
-    affine = np.diag([-1, -1, 1, 1]) @ header.affine
-    spacing = np.maximum(np.linalg.norm(affine[:3, :3], axis=0), 1e-6)
-    return affine[:3, 3].tolist(), spacing.tolist(), (affine[:3, :3] / spacing).ravel().tolist()
+def make_nifti(voxels: np.ndarray, affine: np.ndarray, zooms: tuple[float, ...] = ()) -> bytes:
+    """A NIfTI-1 file from an array (first axis first) and its place (right, front, head; mm)."""
+    voxels = np.asarray(voxels)
+    kind = f"{voxels.dtype.kind}{voxels.dtype.itemsize}"
+    code = next((c for c, name in TYPES.items() if name == kind), 0)
+    if not code:
+        voxels, code = voxels.astype(np.float32), 16
+    sizes = [float(v) for v in zooms] or [float(v) for v in np.linalg.norm(affine[:3, :3], axis=0)]
+    head = bytearray(352)
+    struct.pack_into("<i", head, 0, 348)
+    dims = [voxels.ndim, *voxels.shape, *[1] * (7 - voxels.ndim)]
+    struct.pack_into("<8h", head, 40, *dims)
+    struct.pack_into("<2h", head, 70, code, voxels.dtype.itemsize * 8)
+    struct.pack_into("<8f", head, 76, 1.0, *(sizes + [1.0] * 7)[:7])
+    struct.pack_into("<3f", head, 108, 352.0, 1.0, 0.0)
+    head[123] = 10 if voxels.ndim > 3 else 2  # mm, and seconds for time points
+    struct.pack_into("<2h", head, 252, 0, 1)  # sform: scanner coordinates
+    struct.pack_into("<12f", head, 280, *np.asarray(affine, float)[:3].ravel())
+    head[344:348] = b"n+1\0"
+    return bytes(head) + voxels.astype(voxels.dtype.newbyteorder("<")).tobytes(order="F")

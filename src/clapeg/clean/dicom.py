@@ -17,6 +17,7 @@ from clapeg.clean.header import PIXEL_TAGS, Cleaned, Options, clean_dataset, met
 from clapeg.clean.heads import face_in_slice
 from clapeg.clean.words import SAFE_WORDS
 from clapeg.clean.writing import find_text, lines_of, overlap
+from clapeg.read.header import open_dicom
 
 
 class LeakError(Exception):
@@ -86,13 +87,9 @@ def clean_dicom(source: str, coder: Coder, options: Options, cover_text: bool = 
     """Return the cleaned file as bytes. Raises LeakError if a patient detail is still in it."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        dataset = pydicom.dcmread(source, force=True)
+        dataset = open_dicom(source)
         places, _ = edit_pixels(dataset, cover_text, alignment)
-        old = dataset.file_meta if hasattr(dataset, "file_meta") else FileMetaDataset()
-        syntax = old.get("TransferSyntaxUID")
-        if not syntax:
-            explicit, little = dataset.original_encoding
-            syntax = "1.2.840.10008.1.2" if not explicit else "1.2.840.10008.1.2.1" if little else "1.2.840.10008.1.2.2"
+        syntax = dataset.file_meta.TransferSyntaxUID  # after editing: changed pixels are stored uncompressed
         cleaned = clean_dataset(dataset, coder, options)
         cleaned.places = places
         if cover_text:
@@ -118,6 +115,8 @@ def find_leak(data: bytes, dataset: Dataset, known: list[str]) -> str:
     """Search the written header for the patient's details, byte by byte."""
     pixels = sum(len(dataset[t].value or b"") for t in PIXEL_TAGS if t in dataset and isinstance(dataset[t].value, bytes))
     header = data[: len(data) - pixels] if pixels else data
+    for item in dataset.get("DeidentificationMethodCodeSequence") or []:
+        header = header.replace(str(item.CodeMeaning).encode(), b"")  # our own note, not the patient's
     for word in known:
         if len(word) < 5 or word.casefold() in SAFE_WORDS:
             continue  # short words occur by chance; they were already checked field by field

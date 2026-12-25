@@ -21,6 +21,7 @@ from clapeg.config import IGNORED_FILES, IGNORED_FOLDERS
 from clapeg.model import Image, Library, Photo, Record
 from clapeg.read.cache import Cache
 from clapeg.read.files import read_file
+from clapeg.read.links import link_masks
 from clapeg.read.series import group
 
 Progress = Callable[[int, int], None]
@@ -76,6 +77,7 @@ def scan(
         cache.save(fresh, files, library.photos, complete=not library.stopped)
 
     library.series = group(images)
+    link_masks(library.series)
     library.photos.sort(key=lambda p: (p.taken or p.file_date, p.path))
     library.unreadable.sort()
     check_library(library)

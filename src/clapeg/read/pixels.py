@@ -11,8 +11,10 @@ import numpy as np
 import pydicom
 
 from clapeg.model import Image
-from clapeg.read.nifti import is_nifti, load_volume
-from clapeg.read.nifti import load_slice as load_nifti_slice
+from clapeg.read.header import open_dicom
+from clapeg.read.slides import is_slide, overview
+from clapeg.read.volumes import is_volume, load_volume
+from clapeg.read.volumes import load_slice as load_volume_slice
 
 
 @dataclass(slots=True)
@@ -36,13 +38,17 @@ class Slice:
 
 
 def load_slice(path: str, frame: int = 0) -> Slice:
-    if is_nifti(path):
-        values, tall = load_nifti_slice(path, frame)
-        low, high = np.percentile(load_volume(path)[0][::4, ::4, ::4], (0.5, 99.8))
+    if is_volume(path):
+        values, tall = load_volume_slice(path, frame)
+        voxels, grid = load_volume(path)
+        few = tuple(slice(None, None, max(1, n // 60)) for n in voxels.shape)
+        low, high = (float(v) * grid.slope + grid.shift for v in np.percentile(voxels[few], (0.5, 99.8)))
         return Slice(values, float(low + high) / 2, max(1e-3, float(high - low)), aspect=tall)
+    if is_slide(path):
+        return Slice(overview(path))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        dataset = pydicom.dcmread(path, force=True)
+        dataset = open_dicom(path)
         frames = int(dataset.get("NumberOfFrames") or 1)
         if frames > 1:
             values = pydicom.pixels.pixel_array(dataset, index=min(frame, frames - 1))

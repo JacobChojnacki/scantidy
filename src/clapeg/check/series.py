@@ -5,8 +5,9 @@ from __future__ import annotations
 import re
 
 from collections import Counter
+from collections.abc import Callable
 
-from clapeg.check.rules import VOLUMES, burned_in, multiframe, regions_in, rounded
+from clapeg.check.rules import SCREENSHOTS, VOLUMES, burned_in, multiframe, regions_in, rounded
 from clapeg.geometry import missing_slices, usual_step
 from clapeg.model import NOTE, PROBLEM, Finding, Series, plural
 
@@ -31,8 +32,29 @@ def check_series(series: Series) -> list[Finding]:
     if series.copies:
         add("copies", f"{plural(len(series.copies), 'file repeats', 'files repeat')} an image of this series.", NOTE)
 
+    check_geometry(series, add)
+    if not series.patient:
+        if series.is_volume or series.modality == "Slide":
+            add("no-patient", "The file name does not say which patient this is.", NOTE)
+        else:
+            add("no-patient", "No patient ID.")
+    if text := body_part_conflict(series):
+        add("body-part", text)
+    if series.get("SlideLabel"):
+        add("slide-label", "Contains a photo of the slide's label, which often shows the patient.", NOTE)
+    if series.modality == "Slide" and not series.get("PixelSpacing"):
+        add("no-scale", "The size of a pixel is not stored. Nothing can be measured in this slide.", NOTE)
+    if reason := burned_in(images):
+        add("burned-in", reason, NOTE)
+    return found
+
+
+def check_geometry(series: Series, add: Callable[..., None]) -> None:
+    images = series.images
+    # Doses, plans and screenshots are single pictures under one ID. Rules about slices do not apply to them.
+    slices = series.modality in VOLUMES and not series.get("SOPClassUID").startswith(SCREENSHOTS)
     scout = bool(re.search(r"LOCALI[SZ]ER|SCOUT|SURVEY|PILOT", f"{series.get('ImageType')} {series.name}".upper()))
-    if not scout:
+    if slices and not scout:
         if len({(i.get("Rows"), i.get("Columns")) for i in images}) > 1:
             add("mixed-size", "Images of different sizes are mixed in this series.")
         if len({i.get("PixelSpacing") for i in images}) > 1:
@@ -40,24 +62,14 @@ def check_series(series: Series) -> list[Finding]:
         if len({rounded(i.get("ImageOrientationPatient")) for i in images}) > 1:
             add("mixed-direction", "Slices in different directions are mixed in this series.", NOTE)
 
-    if not series.patient:
-        if series.modality == "NIfTI":
-            add("no-patient", "The file name does not say which patient this is.", NOTE)
-        else:
-            add("no-patient", "No patient ID.")
-    if series.modality in VOLUMES and not scout and images[0].get("Rows") and not multiframe(images[0]):
+    if slices and not scout and images[0].get("Rows") and not multiframe(images[0]):
         missing = [n for k, n in {"PixelSpacing": "pixel size", "ImageOrientationPatient": "direction"}.items() if not series.get(k)]
         if any(i.position is None for i in images):
             missing.append("slice position")
         if missing:
             add("no-geometry", f"Not stored: {', '.join(missing)}. Distances cannot be measured.")
-    if series.modality == "CT" and images[0].get("Rows") and not series.get("RescaleSlope") and not multiframe(images[0]):
+    if slices and series.modality == "CT" and images[0].get("Rows") and not series.get("RescaleSlope") and not multiframe(images[0]):
         add("no-hu", "No scale to Hounsfield units.")
-    if text := body_part_conflict(series):
-        add("body-part", text)
-    if reason := burned_in(images):
-        add("burned-in", reason, NOTE)
-    return found
 
 
 def body_part_conflict(series: Series) -> str:

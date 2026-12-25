@@ -8,6 +8,8 @@ from clapeg.model import Image
 
 VOLUMES = {"CT", "MR", "PT"}
 
+SCREENSHOTS = "1.2.840.10008.5.1.4.1.1.7"  # secondary capture: pictures made by a program, not by the scanner
+
 # Modalities where the patient's name is commonly drawn into the picture itself.
 OFTEN_BURNED_IN = {
     "US": "Ultrasound", "SC": "A secondary capture", "OT": "This image type", "ES": "Endoscopy",
@@ -55,6 +57,6 @@ def burned_in(images: list[Image]) -> str:
         if kind := OFTEN_BURNED_IN.get(image.get("Modality").upper()):
             return f"{kind} often has patient details drawn into the image."
         kinds = image.get("ImageType").upper().split("\\")
-        if "SCREEN SAVE" in kinds or ("SECONDARY" in kinds and image.get("SOPClassUID").startswith("1.2.840.10008.5.1.4.1.1.7")):
+        if "SCREEN SAVE" in kinds or ("SECONDARY" in kinds and image.get("SOPClassUID").startswith(SCREENSHOTS)):
             return "Screenshots often have patient details drawn into the image."
     return ""

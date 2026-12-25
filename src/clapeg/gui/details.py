@@ -344,7 +344,7 @@ def all_fields(path: str) -> list[tuple[str, str, str]]:
     rows: list[tuple[str, str, str]] = []
 
     def visit(dataset: pydicom.Dataset, before: str) -> None:
-        for tag in dataset.keys():
+        for tag in dataset.keys():  # noqa: SIM118  (a dataset yields elements, not tags)
             try:
                 element = dataset[tag]
             except Exception:

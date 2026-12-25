@@ -12,6 +12,7 @@ from pathlib import Path
 from clapeg.config import KEYS, STATISTICS
 from clapeg.geometry import missing_slices
 from clapeg.model import Photo, Series
+from clapeg.read.labels import structures_of
 from clapeg.save.files import Result, nothing
 from clapeg.scan import Progress
 
@@ -49,6 +50,27 @@ def save_series_table(series: Iterable[Series], path: str | os.PathLike) -> None
             for s in series
         ),
     )  # fmt: skip
+
+
+def save_structure_table(series: Iterable[Series], path: str | os.PathLike) -> None:
+    """One row per marked structure, with its volume."""
+    header = ["patient", "segmentation", "type", "drawn on", "value", "structure", "volume (ml)", "file"]
+    rows = (
+        [
+            s.patient,
+            s.name,
+            s.modality,
+            s.scan.name if s.scan else "",
+            v.number,
+            v.name,
+            "" if v.ml is None else f"{v.ml:.3f}",
+            s.first.path,
+        ]
+        for s in series
+        if s.is_mask
+        for v in structures_of(s.first)
+    )
+    write_csv(path, header, rows)
 
 
 def save_image_table(series: Iterable[Series], path: str | os.PathLike, statistics: bool = False, progress: Progress = nothing) -> None:

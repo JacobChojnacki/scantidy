@@ -61,7 +61,7 @@ def same_step(one: float, other: float | None) -> bool:
 
 def check_volumes(all_series: list[Series]) -> None:
     """NIfTI volumes of one patient: do they fit on each other, and is one missing that nearly everybody has?"""
-    volumes = [s for s in all_series if s.modality == "NIfTI"]
+    volumes = [s for s in all_series if s.is_volume]
     folders: dict[str, list[Series]] = defaultdict(list)
     for s in volumes:
         folders[s.first.path.replace("\\", "/").rsplit("/", 1)[0]].append(s)
@@ -117,6 +117,7 @@ def check_same_images(all_series: list[Series]) -> None:
     for index, images in enumerate(prints):
         for value in images:
             where[value].add(index)
+    equal: dict[int, list[int]] = defaultdict(list)
     for index, images in enumerate(prints):
         shared = Counter(other for value in images if len(where[value]) <= 50 for other in where[value] if other > index)
         for other, count in shared.items():
@@ -126,14 +127,19 @@ def check_same_images(all_series: list[Series]) -> None:
             sample = {common[0], common[len(common) // 2], common[-1]}
             if not all(same_pixels(images[v], prints[other][v]) for v in sample):
                 continue
-            a, b = all_series[index], all_series[other]
-            for one, two in ((a, b), (b, a)):
-                if one.patient != two.patient:
-                    text = f"The same images are also stored for patient {two.patient or 'without ID'}. Training and test data could mix."
-                    one.findings.append(Finding("same-other-patient", text))
-                else:
-                    label = f"series {two.get('SeriesNumber')} {two.name}".replace("  ", " ")
-                    one.findings.append(Finding("same-images", f"The same images are also in {label}.", NOTE))
+            equal[index].append(other)
+            equal[other].append(index)
+    for index, others in equal.items():
+        one = all_series[index]
+        people = sorted({all_series[o].patient or "without ID" for o in others if all_series[o].patient != one.patient})
+        if people:
+            named = ", ".join(people[:3]) + (f" and {len(people) - 3} more" if len(people) > 3 else "")
+            text = f"The same images are also stored for patient {named}. Training and test data could mix."
+            one.findings.append(Finding("same-other-patient", text))
+        if same := [all_series[o] for o in others if all_series[o].patient == one.patient]:
+            label = f"series {same[0].get('SeriesNumber')} {same[0].name}".replace("  ", " ")
+            more = f" and {plural(len(same) - 1, 'other')}" if len(same) > 1 else ""
+            one.findings.append(Finding("same-images", f"The same images are also in {label}{more}.", NOTE))
 
 
 def same_pixels(a: Image, b: Image) -> bool:

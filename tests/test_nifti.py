@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from clapeg.read.names import patient_from_path
-from clapeg.read.nifti import load_slice
+from clapeg.read.volumes import load_slice
 from clapeg.save.private import save_without_details
 from clapeg.save.sorted import save_sorted
 from clapeg.scan import scan
@@ -78,7 +78,7 @@ def test_copy_without_details(brats, tmp_path):
     out = tmp_path / "out"
     out.mkdir()
     result = save_without_details(library, library.series, [], out)
-    files = [p for p in result.folder.rglob("*.nii.gz")]
+    files = list(result.folder.rglob("*.nii.gz"))
     assert len(files) == 17 and {p.name[4:] for p in files} == {"flair.nii.gz", "t1.nii.gz", "t2.nii.gz"}
     assert not any(b"Kowalska" in gzip.decompress(p.read_bytes()) or "BraTS" in str(p.relative_to(out)) for p in files)
     assert len({p.parent.name for p in files}) == 6

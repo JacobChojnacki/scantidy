@@ -74,5 +74,5 @@ IGNORED_FOLDERS = {
 }  # fmt: skip
 IGNORED_FILES = {".DS_Store", "Thumbs.db", "desktop.ini", "ehthumbs.db"}
 
-SLIDE_EXTENSIONS = (".svs", ".ndpi", ".scn", ".mrxs", ".vms", ".bif")  # microscope slides, stored as huge TIFF files
+ARCHIVES = (".zip", ".7z", ".rar", ".tar", ".tar.gz", ".tgz")
 RAW_EXTENSIONS = {".cr2", ".cr3", ".nef", ".arw", ".dng", ".orf", ".rw2", ".raf", ".pef", ".srw"}

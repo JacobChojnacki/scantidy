@@ -20,6 +20,7 @@ def patient_from_path(path: str) -> str:
     name = stem(path)
     for text in (name, *reversed(parts[:-1])):
         for pattern in (
+            r"(?<![A-Za-z0-9])P-[A-Z2-7]{8}(?![A-Za-z0-9])",  # the codes clapeg gives
             r"(?<![A-Za-z0-9])sub-[A-Za-z0-9]+",  # BIDS
             r"TCGA[-_][A-Z0-9]{2}[-_][A-Z0-9]{4}(?![A-Za-z0-9])",
             r"(?<![A-Za-z0-9])CPTAC[-_][A-Za-z0-9]+|(?<![A-Za-z0-9])C3[LN][-_]\d{5}",

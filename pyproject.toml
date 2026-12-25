@@ -1,6 +1,6 @@
 [build-system]
-requires = ["setuptools>=69"]
-build-backend = "setuptools.build_meta"
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
 
 [project]
 name = "clapeg"
@@ -28,10 +28,12 @@ dependencies = [
     "python-gdcm>=3.0.24",
     "pylibjpeg-openjpeg>=2.3",
     "pyjpegls>=1.4",
+    "tifffile>=2024.8",
+    "imagecodecs>=2024.9",
 ]
 
-[project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6", "pre-commit>=3.7"]
+[project.urls]
+Homepage = "https://github.com/JacobChojnacki/clapeg"
 
 [project.scripts]
 clapeg = "clapeg.main:main"
@@ -39,27 +41,58 @@ clapeg = "clapeg.main:main"
 [project.gui-scripts]
 clapeg-window = "clapeg.main:main"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+# uv installs these by itself: `uv sync`, then `uv run pytest`
+[dependency-groups]
+dev = ["mypy>=1.13", "pre-commit>=3.7", "pytest>=8", "pytest-cov>=5", "ruff>=0.8"]
+app = ["pyinstaller>=6.11"]
 
-[tool.setuptools.package-data]
-clapeg = ["models/*"]
+[tool.uv]
+default-groups = ["dev"]
 
-[tool.setuptools.dynamic]
-version = { attr = "clapeg.__version__" }
+[tool.hatch.version]
+path = "src/clapeg/__init__.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "README.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["clapeg"]
+omit = ["*/__main__.py"]
 
 [tool.ruff]
 line-length = 140
 src = ["src"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP"]
-ignore = ["B905", "B008", "E501"]
+select = ["E", "F", "I", "B", "UP", "C4", "PIE", "RET", "SIM", "RUF100", "PERF", "C90"]
+ignore = [
+    "B905",  # zip() without strict is used on purpose with lists of different length
+    "B008",
+    "E501",
+    "RET504",
+    "SIM105",
+    "SIM108",
+    "SIM905",  # "A B C".split() reads better than a list of quoted words
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 20
 
 [tool.ruff.lint.isort]
-force-sort-within-sections = false
 lines-between-types = 1
-known-first-party = ["clapeg"]
+
+[tool.mypy]
+files = ["src"]
+mypy_path = "src"
+python_version = "3.11"
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = ["cv2.*", "SimpleITK.*", "exifread.*", "pillow_heif.*", "dicomanonymizer.*", "tifffile.*"]
+ignore_missing_imports = true

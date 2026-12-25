@@ -29,6 +29,9 @@ PATIENT_NAME, PATIENT_ID, BIRTH_DATE = 0x00100010, 0x00100020, 0x00100030
 
 DESCRIPTIONS = {0x00081030, 0x0008103E, 0x00181030}  # study, series, protocol
 
+# Organs and tumours in segmentations. Without a name the segmentation is useless, so its safe words always stay.
+STRUCTURES = {0x30060026, 0x00620005, 0x00620006, 0x00620020, 0x00700080, 0x00700081}
+
 CHARACTERISTICS = {0x00100040, 0x00101010, 0x00101020, 0x00101030}  # sex, age, size, weight
 
 FREE_TEXT = {"LO", "SH", "ST", "LT", "UT", "UC"}
@@ -84,72 +87,8 @@ def clean_dataset(dataset: Dataset, coder: Coder, options: Options) -> Cleaned:
     person = patient_id or str(dataset.get("StudyInstanceUID") or dataset.get("SOPInstanceUID") or "unknown")
     code = coder.patient(person)
     known = identifiers(dataset)
-    unusual = [k for k in known if k.casefold() not in SAFE_WORDS]  # a Mr Hand must not cost the body part HAND
-    shift = coder.shift(person)
-
-    def visit(level: Dataset) -> None:
-        for tag in list(level.keys()):
-            number = int(tag)
-            group = number >> 16
-            if group % 2 or group in (0, 2) or 0x6000 <= group <= 0x60FF or 0x5000 <= group <= 0x50FF or number == 0xFFFCFFFC:
-                del level[tag]  # private fields, overlays, curves, trailing padding
-                continue
-            if number in PIXEL_TAGS or tag.element == 0:
-                continue
-            try:
-                element = level[tag]
-                treat(level, element, number)
-            except Exception:
-                # A field that cannot be understood cannot be judged either.
-                level.pop(tag, None)
-
-    def treat(level: Dataset, element, number: int) -> None:
-        action, vr = action_for(number), element.VR
-        if options.research:
-            if number in CHARACTERISTICS:
-                element.value = safe_characteristic(number, str(element.value or "").strip())
-                return
-            if number in DESCRIPTIONS:
-                element.value = safe_description(str(element.value or ""))
-                return
-            if number != BIRTH_DATE and vr in ("DA", "DT"):
-                element.value = moved_date(element.value, shift)
-                return
-            if vr == "TM":
-                return
-        if vr == "SQ":
-            if action in ("delete", "empty", "dummy"):
-                if action == "delete":
-                    del level[element.tag]
-                else:
-                    element.value = Sequence()
-                return
-            for item in element.value or []:
-                visit(item)
-            return
-        if action == "delete":
-            del level[element.tag]
-        elif action == "empty":
-            element.value = None
-        elif action == "dummy":
-            dummy(level, element)
-        elif vr == "UI":
-            values = element.value if element.VM > 1 else [element.value]
-            mapped = [v if not v or str(v).startswith("1.2.840.10008.") else coder.uid(str(v)) for v in values]
-            element.value = mapped if element.VM > 1 else mapped[0]
-        elif vr in ("PN", "DA", "DT", "TM"):
-            element.value = None  # not in the table, but a name or a date all the same
-        elif vr == "CS":
-            values = element.value if element.VM > 1 else [element.value]
-            if any(contains_known(str(v or ""), unusual) for v in values):
-                element.value = [v for v in values if not contains_known(str(v or ""), unusual)] or None
-        elif vr in FREE_TEXT and contains_known(str(element.value or ""), known):
-            element.value = "REMOVED"
-        elif vr in ("UN", "OB") and group_is_unknown(element):
-            del level[element.tag]
-
     keep_diffusion(dataset)
-    visit(dataset)
+    Cleaner(coder, options, known, coder.shift(person)).visit(dataset)
     dataset.PatientName = code
     dataset.PatientID = code
     dataset.PatientIdentityRemoved = "YES"
@@ -164,6 +103,89 @@ def clean_dataset(dataset: Dataset, coder: Coder, options: Options) -> Cleaned:
         }
     dataset.DeidentificationMethodCodeSequence = Sequence([method_code(*c) for c in codes.items()])
     return Cleaned(dataset, code, patient_id, known)
+
+
+class Cleaner:
+    """Goes through all fields of one file, also those inside other fields."""
+
+    def __init__(self, coder: Coder, options: Options, known: list[str], shift: int) -> None:
+        self.coder, self.options, self.known, self.shift = coder, options, known, shift
+        self.unusual = [k for k in known if k.casefold() not in SAFE_WORDS]  # a Mr Hand must not cost the body part HAND
+
+    def visit(self, level: Dataset) -> None:
+        for tag in list(level.keys()):
+            number = int(tag)
+            if is_unwanted(number):
+                del level[tag]
+            elif number not in PIXEL_TAGS and tag.element != 0:
+                try:
+                    self.treat(level, level[tag], number)
+                except Exception:
+                    # A field that cannot be understood cannot be judged either.
+                    level.pop(tag, None)
+
+    def treat(self, level: Dataset, element, number: int) -> None:
+        if number in STRUCTURES:
+            element.value = safe_description(str(element.value or "")) or "Structure"
+        elif not (self.options.research and self.keep_for_research(element, number)):
+            action = action_for(number)
+            if element.VR == "SQ":
+                self.treat_sequence(level, element, action)
+            elif action == "delete":
+                del level[element.tag]
+            elif action == "empty":
+                element.value = None
+            elif action == "dummy":
+                dummy(level, element)
+            else:
+                self.treat_unlisted(level, element)
+
+    def keep_for_research(self, element, number: int) -> bool:
+        """Sex, age, size, weight, safe words of descriptions, moved dates. True when the field is done."""
+        if number in CHARACTERISTICS:
+            element.value = safe_characteristic(number, str(element.value or "").strip())
+        elif number in DESCRIPTIONS:
+            element.value = safe_description(str(element.value or ""))
+        elif number != BIRTH_DATE and element.VR in ("DA", "DT"):
+            element.value = moved_date(element.value, self.shift)
+        else:
+            return element.VR == "TM"
+        return True
+
+    def treat_sequence(self, level: Dataset, element, action: str) -> None:
+        if action == "delete":
+            del level[element.tag]
+        elif action in ("empty", "dummy"):
+            element.value = Sequence()
+        else:
+            for item in element.value or []:
+                self.visit(item)
+
+    def treat_unlisted(self, level: Dataset, element) -> None:
+        """Fields the standard's table does not mention, and IDs."""
+        vr = element.VR
+        values = list(element.value) if element.VM > 1 else [element.value]
+        if vr == "UI":
+            mapped = [v if not v or str(v).startswith("1.2.840.10008.") else self.coder.uid(str(v)) for v in values]
+            element.value = mapped if element.VM > 1 else mapped[0]
+        elif vr in ("PN", "DA", "DT", "TM"):
+            element.value = None  # not in the table, but a name or a date all the same
+        elif vr == "CS":
+            if any(contains_known(str(v or ""), self.unusual) for v in values):
+                element.value = [v for v in values if not contains_known(str(v or ""), self.unusual)] or None
+        elif vr in ("IS", "DS"):
+            if any(str(v) in self.known for v in values):  # a patient ID can be written into a number field
+                element.value = None
+        elif vr in FREE_TEXT and contains_known(str(element.value or ""), self.known):
+            element.value = "REMOVED"
+        elif vr in ("UN", "OB") and group_is_unknown(element):
+            del level[element.tag]
+
+
+def is_unwanted(number: int) -> bool:
+    """Private fields, overlays, curves, trailing padding."""
+    group = number >> 16
+    return bool(group % 2) or group in (0, 2) or 0x6000 <= group <= 0x60FF or 0x5000 <= group <= 0x50FF or number == 0xFFFCFFFC
 
 
 # Where scanners hide the diffusion weighting: (creator, group, element) of b-value and gradient direction.
