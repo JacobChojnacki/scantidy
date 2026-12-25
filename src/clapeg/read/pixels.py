@@ -82,7 +82,7 @@ def aspect(dataset: pydicom.Dataset) -> float:
         return 1.0
 
 
-def first_number(value: object) -> float | None:
+def first_number(value: Any) -> float | None:
     try:
         return float(value[0] if isinstance(value, pydicom.multival.MultiValue) else value)
     except (TypeError, ValueError, IndexError):

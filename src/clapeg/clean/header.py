@@ -108,7 +108,7 @@ def clean_dataset(dataset: Dataset, coder: Coder, options: Options) -> Cleaned:
 class Cleaner:
     """Goes through all fields of one file, also those inside other fields."""
 
-    def __init__(self, coder: Coder, options: Options, known: list[str], shift: int) -> None:
+    def __init__(self, coder: Coder, options: Options, known: list[str], shift: timedelta) -> None:
         self.coder, self.options, self.known, self.shift = coder, options, known, shift
         self.unusual = [k for k in known if k.casefold() not in SAFE_WORDS]  # a Mr Hand must not cost the body part HAND
 

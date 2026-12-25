@@ -153,10 +153,11 @@ def prepare_images(series: list[Series], hide_faces: bool, stop: Callable[[], bo
     return alignments, reasons, unclear
 
 
-_coder = _options = None
+_coder: Coder
+_options: Options
 
 
-def _start_worker(secret: bytes, options) -> None:
+def _start_worker(secret: bytes, options: Options) -> None:
     global _coder, _options
 
     _coder, _options = Coder(secret), options
@@ -306,7 +307,7 @@ def save_link_table(project: str, patients: dict[str, tuple[str, str]]) -> Path:
     """Which code belongs to which patient. Kept on this computer only, never next to the copy."""
     name = re.sub(r"[^\w-]+", "_", project)
     path = cache_folder() / f"{name} patients.csv"
-    known = {}
+    known: dict[str, tuple[object, ...]] = {}
     if path.exists():
         with open(path, newline="", encoding="utf-8-sig") as stream:
             known = {row["code"]: (row["patient ID"], row["name"]) for row in csv.DictReader(stream)}

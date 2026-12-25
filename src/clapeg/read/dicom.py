@@ -45,7 +45,7 @@ def read_dicom(path: str, declared: bool = True) -> Record:
         size=size,
         uid=values.get("SOPInstanceUID", ""),
         number=int(number) if re.fullmatch(r"-?\d+", number) else None,
-        position=tuple(numbers) if len(numbers) == 3 else None,
+        position=(numbers[0], numbers[1], numbers[2]) if len(numbers) == 3 else None,
         tags={k: values[k] for k in SHARED_KEYWORDS if k in values} | described,
         print_=fingerprint,
         damaged=damaged,

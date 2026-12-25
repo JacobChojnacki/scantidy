@@ -96,3 +96,4 @@ warn_unreachable = true
 [[tool.mypy.overrides]]
 module = ["cv2.*", "SimpleITK.*", "exifread.*", "pillow_heif.*", "dicomanonymizer.*", "tifffile.*"]
 ignore_missing_imports = true
+follow_imports = "skip"

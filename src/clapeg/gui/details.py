@@ -31,16 +31,17 @@ class Details(QFrame):
         self.frames: list[tuple[str, int]] = []
         self.masks: tuple[str, ...] = ()
         self.index = 0
+        self.region_part: tuple[tuple, QRectF] | None = None
         self.slices, self.photos, self.regions = Loader(keep=200), Loader(keep=12), Loader(keep=12)
         self.slices.ready.connect(self.loaded)
         self.photos.ready.connect(self.loaded)
         self.regions.ready.connect(self.region_loaded)
 
+        self.strip = SliceStrip()
+        self.strip.moved.connect(self.go)
         self.picture = Picture()
         self.picture.turned.connect(lambda steps: self.strip.go(self.strip.index + steps))
         self.picture.looked_closer.connect(self.look_closer)
-        self.strip = SliceStrip()
-        self.strip.moved.connect(self.go)
         self.window_choice = DropDown()
         self.window_choice.addItems(list(WINDOWS))
         self.window_choice.setAccessibleName("Brightness")
@@ -252,9 +253,9 @@ class Details(QFrame):
             self.region_loaded(key, known)
 
     def region_loaded(self, key, result) -> None:
-        wanted, part = getattr(self, "region_part", (None, None))
-        if key == wanted and self.shown and self.shown.first.path == key[0] and not isinstance(result, Exception):
-            self.picture.show_detail(part, result)
+        wanted = self.region_part
+        if wanted and key == wanted[0] and self.shown and self.shown.first.path == key[0] and not isinstance(result, Exception):
+            self.picture.show_detail(wanted[1], result)
 
     def show_all_fields(self) -> None:
         if isinstance(self.item, Series):

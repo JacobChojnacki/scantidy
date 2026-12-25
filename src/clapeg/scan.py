@@ -69,7 +69,7 @@ def scan(
         elif isinstance(record, Photo):
             library.photos.append(record)
         elif record:
-            library.unreadable.append(tuple(record))
+            library.unreadable.append((record[0], record[1]))
         else:
             library.other_files += 1
     hash_same_size(library.photos, stop)

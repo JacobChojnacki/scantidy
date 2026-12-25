@@ -46,7 +46,7 @@ def load_view(path: str, frame: int, masks: tuple[str, ...]) -> View:
 
 def side(direction: np.ndarray) -> str:
     """The letter radiologists write at the edge of a picture."""
-    axis = int(np.abs(direction).argmax())
+    axis = int(np.argmax(np.abs(direction)))
     return ("L" if direction[0] > 0 else "R", "P" if direction[1] > 0 else "A", "H" if direction[2] > 0 else "F")[axis]
 
 
@@ -73,7 +73,8 @@ def slice_with_most(mask: Series, scan: Series, count: int) -> int:
         zooms = tuple(float(v) for v in np.linalg.norm(affine[:3, :3], axis=0))
         grid = Grid(tuple(int(n) for n in numbers[:3]), zooms, affine)
         planes = [plane_of_volume(grid, k) for k in (0, count - 1)]
-        levels = np.linspace(*(float(p.origin @ planes[0].normal) for p in planes), count)
+        low, high = (float(p.origin @ planes[0].normal) for p in planes)
+        levels = np.linspace(low, high, count)
         return int(np.abs(levels - middle @ planes[0].normal).argmin())
     if len(scan.offsets) == count and (normal := normal_of_scan(scan)) is not None:
         return int(np.abs(np.array(scan.offsets) - middle @ normal).argmin())

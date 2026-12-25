@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -76,7 +77,7 @@ KINDS = [
 def save_table(library: Library, series: list[Series], photos: list[Photo], parent: str, progress, stop) -> Result:
     folder = new_folder(parent, f"clapeg table {date.today()}")
     folder.mkdir()
-    tables = {"series.csv": (save_series_table, series), "photos.csv": (save_photo_table, photos)}
+    tables: dict[str, tuple[Callable, list]] = {"series.csv": (save_series_table, series), "photos.csv": (save_photo_table, photos)}
     tables["structures.csv"] = save_structure_table, [s for s in series if s.is_mask]
     used = {name: (save, items) for name, (save, items) in tables.items() if items}
     for name, (save, items) in used.items():
@@ -96,7 +97,8 @@ class SaveDialog(QDialog):
         self.work: Work | None = None
         self.outcome: Result | None = None
         self.pages = QStackedWidget()
-        self.pages.addWidget(self.build_choice())
+        self.choice = self.build_choice()
+        self.pages.addWidget(self.choice)
         self.pages.addWidget(self.build_progress())
         self.pages.addWidget(self.build_result())
         QVBoxLayout(self).addWidget(self.pages)
@@ -176,7 +178,7 @@ class SaveDialog(QDialog):
 
     def fit(self) -> None:
         """As tall as the text needs. Its height is known only after it was laid out."""
-        for text in self.pages.widget(0).findChildren(QLabel):
+        for text in self.choice.findChildren(QLabel):
             if text.isVisible() and text.wordWrap():
                 text.setMinimumHeight(text.heightForWidth(text.width()))
         self.adjustSize()
@@ -250,7 +252,7 @@ class SaveDialog(QDialog):
         self.reasons = label("", "note")
         self.advice = label("", "quiet")
         self.show_held = button("List of these files", "link", self.open_held)
-        self.show_links = button("Show the code list", "link", lambda: self.outcome and open_path(self.outcome.link_table))
+        self.show_links = button("Show the code list", "link", lambda: open_path(self.outcome.link_table if self.outcome else None))
         self.look = button("Look through the copy", "main", self.look_through)
         self.close_ = button("Done", action=self.accept)
         left = Qt.AlignmentFlag.AlignLeft
@@ -261,7 +263,7 @@ class SaveDialog(QDialog):
         layout.addWidget(self.show_links, 0, left)
         layout.addStretch()
         row = QHBoxLayout()
-        row.addWidget(button("Show in folder", action=lambda: self.outcome and open_path(self.outcome.folder)))
+        row.addWidget(button("Show in folder", action=lambda: open_path(self.outcome.folder if self.outcome else None)))
         row.addStretch()
         row.addWidget(self.close_)
         row.addWidget(self.look)

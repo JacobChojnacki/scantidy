@@ -46,7 +46,7 @@ class Case:
 def make_cases(library: Library, series: list[Series], photos: list[Photo], patients: dict[str, str]) -> list[Case]:
     cases = []
     for s in series:
-        if not s.get("Rows"):
+        if not s.get("Rows") and not s.is_mask:
             continue  # reports, plans and other files without an image
         if s.is_volume:
             facts = {
@@ -60,6 +60,8 @@ def make_cases(library: Library, series: list[Series], photos: list[Photo], pati
             "slice thickness": s.get("SliceThickness"), "image size": f"{s.get('Columns')} x {s.get('Rows')}",
             }  # fmt: skip
         links: list[tuple] = [("series", s.uid)] if s.get("SeriesInstanceUID") else []
+        if s.scan is not None:
+            links.append(("series", s.scan.uid))  # a segmentation goes where its scan goes
         if s.get("StudyInstanceUID"):
             links.append(("study", s.get("StudyInstanceUID")))
         patient = patients.get(s.first.path) or s.patient

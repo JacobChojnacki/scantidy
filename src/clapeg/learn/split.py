@@ -88,7 +88,7 @@ def save_split(
     given = read_table(patients, library.root, "patient") if patients else {}
     cases = make_cases(library, [] if pictures else series, photos if pictures else [], given)
 
-    jobs = []
+    jobs: list[tuple[str, list]] = []
     for case in cases:
         if isinstance(case.item, Series):
             frames = frames_of(case.item.images)

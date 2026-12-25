@@ -10,6 +10,7 @@ from datetime import datetime
 
 from PIL import ExifTags, IptcImagePlugin
 from PIL import Image as Pillow
+from PIL.ImageFile import ImageFile
 
 from clapeg.model import Photo, Record
 from clapeg.read.names import patient_from_path
@@ -119,7 +120,7 @@ def coordinates(gps: dict) -> tuple[float | None, float | None]:
     return round(lat, 6), round(lon, 6)
 
 
-def keywords(image: Pillow.Image) -> str:
+def keywords(image: ImageFile) -> str:
     """Keywords added in a photo program (IPTC or XMP)."""
     words: list[str] = []
     try:

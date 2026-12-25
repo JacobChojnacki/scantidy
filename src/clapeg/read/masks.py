@@ -215,7 +215,7 @@ def segments_in(dataset: pydicom.Dataset) -> VoxelMask:
     if places.max() > 5000:
         raise ValueError("The slices of the segmentation are not evenly spaced.")
     size = (int(places.max()) + 1, *pixels.shape[1:])
-    lowest = planes[int(levels.argmin())]
+    lowest = planes[int(np.argmin(levels))]
     affine = np.eye(4)
     affine[:3, :3] = np.stack([lowest.right, lowest.down, normal * step], axis=1)
     affine[:3, 3] = lowest.origin
@@ -261,8 +261,8 @@ def contours_in(dataset: pydicom.Dataset) -> list[tuple[int, str, tuple[int, int
             if len(points) >= 9:
                 curves.append(points[: len(points) // 3 * 3].reshape(-1, 3))
         curves = without_repeats(curves)
-        colour = tuple(int(v) for v in part.get("ROIDisplayColor") or ())
-        drawn[number] = (colour if len(colour) == 3 else colour_of(number), curves)  # type: ignore[assignment]
+        colour = [int(v) for v in part.get("ROIDisplayColor") or ()]
+        drawn[number] = ((colour[0], colour[1], colour[2]) if len(colour) == 3 else colour_of(number), curves)
     return [(n, names.get(n) or f"Structure {n}", *drawn.get(n, (colour_of(n), []))) for n in dict.fromkeys([*names, *drawn])]
 
 

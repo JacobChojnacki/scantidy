@@ -51,7 +51,7 @@ def strip_photo(source: str) -> tuple[bytes, str]:
         plain = Pillow.new(upright.mode, upright.size)
         plain.paste(upright)
         if upright.mode == "P":
-            plain.putpalette(upright.getpalette())
+            plain.putpalette(upright.getpalette() or [])
         buffer = io.BytesIO()
         plain.save(buffer, "PNG", icc_profile=image.info.get("icc_profile"))
         return buffer.getvalue(), ".png"

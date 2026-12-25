@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable
 from datetime import date
+from functools import partial
 
 from clapeg import __version__
 from clapeg.learn.cases import PARTS, Case
@@ -75,6 +76,14 @@ def shortcuts(cases: list[Case]) -> list[str]:
     return found
 
 
+def how_many(fact: str, values: set[str], cases: list[Case]) -> int:
+    return sum((c.facts.get(fact) or "Not stored") in values for c in cases)
+
+
+def with_label(label: str, cases: list[Case]) -> int:
+    return sum(c.label == label for c in cases)
+
+
 def card(library: Library, cases: list[Case], notes: list[str], seed: int, shares: tuple[float, float, float]) -> str:
     """A dataset card: what the files can tell, and which questions only a person can answer."""
     parts = [p for p in PARTS if any(c.part == p for c in cases)]
@@ -87,7 +96,7 @@ def card(library: Library, cases: list[Case], notes: list[str], seed: int, share
             lines.append(f"| {name} | {' | '.join(f'{v:,}' for v in values)} |")
         lines.append("")
 
-    size = [
+    size: list[tuple[str, Callable[[list[Case]], object]]] = [
         ("Independent groups", lambda cs: len({c.group for c in cs})),
         ("Patient IDs", lambda cs: len({c.patient for c in cs if c.patient})),
     ]
@@ -98,19 +107,15 @@ def card(library: Library, cases: list[Case], notes: list[str], seed: int, share
     if any(c.label for c in cases):
         lines += ["## Labels (from the folder names)", ""]
         labels = sorted({c.label for c in cases})
-        table("Label", [(v, lambda cs, v=v: sum(c.label == v for c in cs)) for v in labels])
+        table("Label", [(v, partial(with_label, v)) for v in labels])
     lines += ["## Composition", "", "Counted in series or pictures. “Not stored” means that nobody can check this for bias.", ""]
     for name in dict.fromkeys(n for c in cases for n in c.facts):
         counts = Counter(c.facts.get(name) or "Not stored" for c in cases)
         top = [v for v, _ in counts.most_common(8)]
-        rows = [(v, lambda cs, v=v, n=name: sum((c.facts.get(n) or "Not stored") == v for c in cs)) for v in top]
+        rows: list[tuple[str, Callable[[list[Case]], object]]] = [(v, partial(how_many, name, {v})) for v in top]
         if len(counts) > len(top):
-            rows.append(
-                (
-                    f"{len(counts) - len(top)} others",
-                    lambda cs, t=set(top), n=name: sum((c.facts.get(n) or "Not stored") not in t for c in cs),
-                )
-            )
+            others = set(counts) - set(top)
+            rows.append((f"{len(others)} others", partial(how_many, name, others)))
         table(name.capitalize(), rows)
     problems = Counter(f.code for c in cases for f in c.item.findings if f.level == "problem")
     if problems:

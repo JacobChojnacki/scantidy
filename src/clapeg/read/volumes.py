@@ -30,6 +30,7 @@ def read_volume(path: str) -> Image:
     """Header only. Segmentations are small and are read in full, to say what is marked in them."""
     size = os.path.getsize(path)
     names: dict[int, str] = {}
+    grid: Grid
     if nifti.is_nifti(path):
         grid, damaged, print_ = nifti.read_header(path)
     else:

@@ -39,9 +39,9 @@ def load_photo(path: str, limit: QSize) -> QImage:
 
     import clapeg.read.photo  # noqa: F401  (registers HEIC)
 
-    with Pillow.open(path) as photo:
-        photo.draft("RGB", (limit.width(), limit.height()))
-        photo = ImageOps.exif_transpose(photo).convert("RGB")
+    with Pillow.open(path) as file:
+        file.draft("RGB", (limit.width(), limit.height()))
+        photo = ImageOps.exif_transpose(file).convert("RGB")
         photo.thumbnail((limit.width(), limit.height()))
         return QImage(photo.tobytes(), photo.width, photo.height, photo.width * 3, QImage.Format.Format_RGB888).copy()
 
@@ -53,7 +53,8 @@ class Loader(QObject):
 
     def __init__(self, keep: int, threads: int = 2) -> None:
         super().__init__()
-        self.keep, self.results = keep, OrderedDict()
+        self.keep = keep
+        self.results: OrderedDict = OrderedDict()
         self.waiting: dict = {}
         self.pool = QThreadPool()
         self.pool.setMaxThreadCount(threads)

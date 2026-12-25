@@ -99,8 +99,8 @@ def clean_dicom(source: str, coder: Coder, options: Options, cover_text: bool = 
             dataset.DeidentificationMethodCodeSequence.append(method_code("113102", "Clean Recognizable Visual Features Option"))
         meta = FileMetaDataset()  # the old one can name the hospital's systems
         meta.TransferSyntaxUID = pydicom.uid.UID(syntax)
-        meta.MediaStorageSOPClassUID = dataset.get("SOPClassUID") or "1.2.840.10008.5.1.4.1.1.7"
-        meta.MediaStorageSOPInstanceUID = dataset.get("SOPInstanceUID") or coder.uid(source)
+        meta.MediaStorageSOPClassUID = pydicom.uid.UID(str(dataset.get("SOPClassUID") or "1.2.840.10008.5.1.4.1.1.7"))
+        meta.MediaStorageSOPInstanceUID = pydicom.uid.UID(str(dataset.get("SOPInstanceUID") or coder.uid(source)))
         meta.ImplementationClassUID = PYDICOM_IMPLEMENTATION_UID
         dataset.file_meta, dataset.preamble = meta, b"\0" * 128
         buffer = io.BytesIO()

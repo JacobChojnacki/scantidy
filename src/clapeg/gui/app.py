@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import sys
 
+from typing import Any
+
 from PySide6.QtCore import QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -180,6 +182,8 @@ class Found(QWidget):
         self.wait.timeout.connect(self.update_list)
         self.search.textChanged.connect(self.wait.start)
 
+        self.details = Details()
+        self.details.enlarged.connect(self.enlarge)
         self.scans, self.photos = SeriesTable(), PhotoList()
         for view in (self.scans, self.photos):
             view.selectionModel().selectionChanged.connect(self.show_details)
@@ -188,10 +192,8 @@ class Found(QWidget):
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.unreadable = QTextEdit(readOnly=True)
         self.lists = QStackedWidget()
-        for widget in (self.scans, self.photos, self.empty, self.unreadable):
-            self.lists.addWidget(widget)
-        self.details = Details()
-        self.details.enlarged.connect(self.enlarge)
+        for page in (self.scans, self.photos, self.empty, self.unreadable):
+            self.lists.addWidget(page)
 
         middle = QWidget()
         column = QVBoxLayout(middle)
@@ -223,7 +225,7 @@ class Found(QWidget):
 
     def show_library(self, library: Library) -> None:
         self.library = library
-        self.texts = {id(item): item.search_text() for item in [*library.series, *library.photos]}
+        self.texts = {id(s): s.search_text() for s in library.series} | {id(p): p.search_text() for p in library.photos}
         patients = len({s.patient for s in library.series if s.patient})
         parts = []
         if library.series:
@@ -307,7 +309,7 @@ class Found(QWidget):
     # ---- saving
 
     def scopes(self) -> list[Scope]:
-        library, shown, chosen = self.library, self.view.rows.rows, self.view.chosen()
+        library, shown, chosen = self.library, list[Any](self.view.rows.rows), list[Any](self.view.chosen())
         photos = self.view is self.photos
         what = ("photo", "photos") if photos else ("series", "series")
         both = [plural(len(library.series), "series", "series")] if library.series else []
@@ -317,7 +319,7 @@ class Found(QWidget):
         if 1 < len(chosen) < len(shown):
             parts.append(("Selected", chosen))
         for name, items in parts:
-            found.append((f"{name}: {plural(len(items), *what)}", [] if photos else list(items), list(items) if photos else []))
+            found.append((f"{name}: {plural(len(items), *what)}", [] if photos else items, items if photos else []))
         return found
 
     def open_save(self) -> None:
@@ -382,7 +384,7 @@ class Window(QMainWindow):
 
 def recent_folders() -> list[str]:
     value = QSettings().value("recent", [])
-    return [value] if isinstance(value, str) else list(value or [])
+    return [value] if isinstance(value, str) else [str(v) for v in value] if isinstance(value, list) else []
 
 
 def remember_folder(path: str) -> None:
@@ -393,7 +395,8 @@ def remember_folder(path: str) -> None:
 
 
 def run(folder: str = "") -> int:
-    app = QApplication.instance() or QApplication(sys.argv[:1])
+    running = QApplication.instance()
+    app = running if isinstance(running, QApplication) else QApplication(sys.argv[:1])
     app.setApplicationName("clapeg")
     app.setOrganizationName("clapeg")
     app.setStyle("Fusion")  # the same look and behaviour on every system

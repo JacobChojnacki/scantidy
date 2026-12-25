@@ -77,7 +77,8 @@ def planes_in(dataset: pydicom.Dataset) -> list[Plane]:
     shape = (int(dataset.get("Rows") or 0), int(dataset.get("Columns") or 0))
     frames = list(dataset.get("PerFrameFunctionalGroupsSequence") or [])
     if not frames:
-        first = plane_from(*(text(dataset, k) for k in ("ImagePositionPatient", "ImageOrientationPatient", "PixelSpacing")), shape)
+        position, orientation, spacing = (text(dataset, k) for k in ("ImagePositionPatient", "ImageOrientationPatient", "PixelSpacing"))
+        first = plane_from(position, orientation, spacing, shape)
         if not first:
             return []
         offsets = floats(text(dataset, "GridFrameOffsetVector")) or [0.0]  # radiation dose
@@ -94,7 +95,7 @@ def planes_in(dataset: pydicom.Dataset) -> list[Plane]:
                 ("PixelMeasuresSequence", "PixelSpacing"),
             )
         ]
-        if not (plane := plane_from(*found, shape)):
+        if not (plane := plane_from(found[0], found[1], found[2], shape)):
             return []
         planes.append(plane)
     return planes

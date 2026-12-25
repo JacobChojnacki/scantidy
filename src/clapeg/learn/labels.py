@@ -19,7 +19,7 @@ def doubtful_labels(looks: list[Look | None], labels: list[str], groups: list[in
     own_groups = {name: len({groups[i] for i in use if labels[i] == name}) for name in names}
     if not 2 <= len(names) <= 20 or len(use) < 100 or min(own_groups.values()) < 10:
         return []
-    features = np.stack([looks[i].shape for i in use]).astype(np.float64)
+    features = np.stack([v.shape for i in use if (v := looks[i]) is not None]).astype(np.float64)
     features -= features.mean(axis=0)
     given = np.array([names.index(labels[i]) for i in use])
     where = np.array([groups[i] for i in use])

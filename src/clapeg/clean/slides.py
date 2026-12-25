@@ -34,7 +34,8 @@ def clean_slide(source: str, target: Path) -> bool:
             pages = list(file.pages)
             removed = side_pictures(file)
             order, wide = file.byteorder, file.is_bigtiff
-            plans = [(page, page in removed) for page in pages]
+            gone = {page.offset for page in removed}
+            plans = [(page, page.offset in gone) for page in pages]
             changes = _changes(plans, order, wide, _links(file, pages, order, wide))
         with open(target, "r+b") as stream:
             for at, data in changes:

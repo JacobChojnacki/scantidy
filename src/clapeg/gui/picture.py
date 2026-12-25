@@ -83,7 +83,7 @@ class Picture(QWidget):
     def area(self) -> QRectF:
         """Where the whole image lies on the widget; larger than the widget when zoomed in."""
         assert self.image is not None
-        wide, tall = self.image.width(), self.image.height() * (self.view.piece.aspect if self.view else 1.0)
+        wide, tall = float(self.image.width()), self.image.height() * (self.view.piece.aspect if self.view else 1.0)
         scale = min(self.width() / max(1, wide), self.height() / max(1, tall)) * self.zoom
         wide, tall = wide * scale, tall * scale
         return QRectF(self.width() / 2 - self.middle.x() * wide, self.height() / 2 - self.middle.y() * tall, wide, tall)

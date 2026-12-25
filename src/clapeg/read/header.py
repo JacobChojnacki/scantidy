@@ -30,6 +30,7 @@ NUMBERS = {"US": "<H", "SS": "<h", "UL": "<I", "SL": "<i", "FL": "<f", "FD": "<d
 WANTED = {}
 for _keyword in (*SCAN_KEYWORDS, "SpecificCharacterSet"):
     _tag = tag_for_keyword(_keyword)
+    assert _tag is not None
     WANTED[(_tag & 0xFFFF) << 16 | _tag >> 16] = (_keyword, dictionary_VR(_tag))  # as stored: group first
 PIXELS = {0x00107FE0, 0x00087FE0, 0x00097FE0}
 

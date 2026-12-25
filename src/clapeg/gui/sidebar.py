@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter
@@ -22,7 +23,7 @@ class Filter:
     text: str
     count: int = 0
     of: str = SCANS
-    keeps: Callable[[object], bool] = lambda item: True
+    keeps: Callable[[Any], bool] = lambda item: True
     level: str = ""  # colour of the dot
     heading: bool = False
 
@@ -75,7 +76,11 @@ class Sidebar(QListWidget):
         self.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
         self.setAccessibleName("What to show")
         self.setMinimumWidth(200)
-        self.currentItemChanged.connect(lambda item, _: item and self.chosen.emit(item.data(Qt.ItemDataRole.UserRole)))
+        self.currentItemChanged.connect(self.tell)
+
+    def tell(self, item: QListWidgetItem | None) -> None:
+        if item:
+            self.chosen.emit(item.data(Qt.ItemDataRole.UserRole))
 
     def show_library(self, library: Library) -> None:
         self.blockSignals(True)

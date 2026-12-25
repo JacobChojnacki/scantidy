@@ -106,11 +106,11 @@ def to_grey(values: np.ndarray, side: int) -> np.ndarray:
 def find_points(grey: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     import cv2
 
-    points, numbers = cv2.SIFT_create(POINTS, contrastThreshold=0.02).detectAndCompute(np.ascontiguousarray(grey), None)
+    points, numbers = cv2.SIFT_create(POINTS, contrastThreshold=0.02).detectAndCompute(np.ascontiguousarray(grey), None)  # type: ignore[attr-defined]
     if numbers is None:
         return np.zeros((0, 2), np.float32), np.zeros((0, 128), np.uint8)
     numbers = np.sqrt(numbers[:POINTS] / np.maximum(numbers[:POINTS].sum(axis=1, keepdims=True), 1e-6))  # RootSIFT
-    return np.float32([p.pt for p in points[:POINTS]]), np.minimum(255, numbers * 512).astype(np.uint8)
+    return np.array([p.pt for p in points[:POINTS]], np.float32), np.minimum(255, numbers * 512).astype(np.uint8)
 
 
 def find_equal(
@@ -119,27 +119,28 @@ def find_equal(
     """(pairs showing the same image, pairs to keep together, whether the point search was left out)."""
     equal = set(lookalikes([v.whole if v else None for v in looks]))
     tied: set[tuple[int, int]] = set()
-    usable = [i for i, v in enumerate(looks) if v is not None and len(v.points) >= TIED // 2]
+    known = {i: v for i, v in enumerate(looks) if v is not None}
+    usable = [i for i, v in known.items() if len(v.points) >= TIED // 2]
     if len(usable) < 2 or len(usable) > MOST:
         return sorted(equal), [], len(usable) > MOST
     import cv2
 
-    everything = np.concatenate([looks[i].points for i in usable]).astype(np.float32)
-    owner = np.repeat(usable, [len(looks[i].points) for i in usable])
-    index = cv2.flann_Index(everything, {"algorithm": 1, "trees": 4})
+    everything = np.concatenate([known[i].points for i in usable]).astype(np.float32)
+    owner = np.repeat(np.array(usable), [len(known[i].points) for i in usable])
+    index = cv2.flann_Index(everything, {"algorithm": 1, "trees": 4})  # type: ignore[attr-defined]
 
     def partners(i: int) -> list[tuple[int, int, int]]:
-        found = []
+        found: list[tuple[int, int, int]] = []
         if stop():
             return found
-        for places, points in ((looks[i].places, looks[i].points), looks[i].mirrored):
+        for places, points in ((known[i].places, known[i].points), known[i].mirrored):
             if not len(points):
                 continue
             nearest, _ = index.knnSearch(points.astype(np.float32), min(6, len(owner)), params={"checks": 64})
             votes = Counter(int(o) for row in nearest for o in set(owner[row]))
             for other, count in votes.most_common(9):
                 if other != i and count >= 4:
-                    found.append((min(i, other), max(i, other), in_arrangement(places, points, looks[other].places, looks[other].points)))
+                    found.append((min(i, other), max(i, other), in_arrangement(places, points, known[other].places, known[other].points)))
         return found
 
     with ThreadPoolExecutor(4) as pool:

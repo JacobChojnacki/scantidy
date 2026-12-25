@@ -82,7 +82,7 @@ def align_head(volume: np.ndarray, origin, spacing, direction) -> Alignment:
     first = sitk.CenteredTransformInitializer(
         coarse, coarse_mean, sitk.AffineTransform(3), sitk.CenteredTransformInitializerFilter.GEOMETRY
     )
-    best_fit, best = 1.0, None
+    best_fit, best = 1.0, first
     for shift in (0, -40, 40):  # a scan can include the neck, or end above the eyes
         for tilt in (0, 0.3, -0.3):
             start = sitk.AffineTransform(first)
@@ -117,8 +117,8 @@ def _brain_only(volume: np.ndarray, spacing) -> bool:
     """The skull was already removed: an exactly even background, and no more tissue than a brain has."""
     part = volume[::2, ::2, ::2]
     values, counts = np.unique(part, return_counts=True)
-    background = values[counts.argmax()]
-    if counts.max() < 0.4 * part.size:
+    background = values[int(np.argmax(counts))]
+    if int(np.max(counts)) < 0.4 * part.size:
         return False
     tissue = volume != background
     litres = float(tissue.sum()) * float(np.prod(spacing)) / 1e6

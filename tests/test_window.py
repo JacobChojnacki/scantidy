@@ -148,3 +148,100 @@ def test_all_fields(opened):
 
     names = [name for name, _, _ in all_fields(opened.found.library.series[0].first.path)]
     assert "Patient's Name" in names and "Pixel Spacing" in names
+
+
+def test_segmentation_is_drawn_on_its_scan_and_can_be_switched_off(window, tmp_path):
+    import numpy as np
+
+    from clapeg.read.nifti import make_nifti
+
+    label = np.zeros((20, 24, 12), np.uint8)
+    label[4:9, 5:10, 8:10] = 1
+    folder = tmp_path / "in/case_01"
+    folder.mkdir(parents=True)
+    (folder / "case_01_t1.nii").write_bytes(make_nifti(np.random.default_rng(0).integers(0, 99, (20, 24, 12), np.int16), np.eye(4)))
+    (folder / "case_01_seg.nii").write_bytes(make_nifti(label, np.eye(4)))
+    window.open_folder(str(tmp_path / "in"))
+    wait(lambda: window.pages.currentWidget() is window.found)
+    details, picture = window.found.details, window.found.details.picture
+    for row in range(2):  # the scan, and the segmentation itself: both show the scan with the outline
+        window.found.scans.selectRow(row)
+        wait(lambda: picture.view is not None and picture.view.outlines and picture.image is not None)
+        assert details.shown.name == "t1" and picture.corner in ("9 of 12", "10 of 12") and picture.view.piece.sides == ("R", "A")
+    (key,) = picture.colours
+    drawn = window.grab().toImage()
+    box = details.structures.itemAt(1).widget()
+    box.setChecked(False)
+    assert not picture.colours and window.grab().toImage() != drawn
+    box.setChecked(True)
+    assert key in picture.colours
+
+
+def test_enlarge_hides_the_list_and_escape_brings_it_back(opened):
+    found = opened.found
+    found.scans.activated.emit(found.scans.currentIndex())
+    assert not found.middle.isVisible() and not found.sidebar.isVisible() and found.details.enlarge.text() == "Back to the list"
+    found.leave()
+    assert found.middle.isVisible() and found.sidebar.isVisible()
+
+
+def test_zoom_keeps_the_point_under_the_mouse(opened):
+    from PySide6.QtCore import QPointF
+
+    picture = opened.found.details.picture
+    wait(lambda: picture.image is not None)
+
+    def under(point):
+        area = picture.area()
+        return (point.x() - area.x()) / area.width(), (point.y() - area.y()) / area.height()
+
+    mouse = QPointF(picture.width() / 2 + 20, picture.height() / 2 - 10)
+    before = under(mouse)
+    picture.zoom_at(4, mouse)
+    assert picture.zoom == 4 and under(mouse) == pytest.approx(before, abs=0.01)
+    picture.zoom_at(0.01, mouse)
+    assert picture.zoom == 1 and picture.area().center().x() == pytest.approx(picture.width() / 2)
+
+
+def test_brightness_for_ct(opened):
+    details = opened.found.details
+    wait(lambda: details.picture.image is not None)
+    before = details.picture.image.copy()
+    details.window_choice.setCurrentText("Lung")
+    assert details.picture.window_ == (-600, 1500) and details.picture.image != before
+
+
+def test_a_slide_becomes_sharp_when_looked_at_closely(window, tmp_path):
+    import numpy as np
+    import tifffile
+
+    (tmp_path / "in").mkdir()
+    tissue = np.random.default_rng(0).integers(0, 255, (5000, 6000, 3), np.uint8)
+    tifffile.imwrite(tmp_path / "in/slide.tif", tissue, tile=(256, 256), photometric="rgb")
+    window.open_folder(str(tmp_path / "in"))
+    wait(lambda: window.pages.currentWidget() is window.found)
+    picture = window.found.details.picture
+    wait(lambda: picture.is_slide)
+    picture.zoom_at(20, picture.rect().center().toPointF())
+    wait(lambda: picture.sharp is not None)
+    part, image = picture.sharp
+    assert part.width() < 0.2 and image.width() >= picture.width() - 2
+
+
+def test_the_copy_can_be_looked_through(opened, tmp_path):
+    (tmp_path / "out").mkdir()
+    dialog = SaveDialog(opened.found.library, opened.found.scopes(), opened)
+    dialog.look_at.connect(opened.open_folder)
+    dialog.show()
+    dialog.kinds.button(PRIVATE).setChecked(True)
+    dialog.save_to(str(tmp_path / "out"))
+    wait(lambda: dialog.pages.currentIndex() == 2)
+    dialog.look_through()
+    wait(lambda: opened.pages.currentWidget() is opened.found and "without patient details" in opened.found.library.root)
+    assert all(s.patient.startswith("P-") for s in opened.found.library.series)
+
+
+def test_ruler_uses_round_numbers():
+    from clapeg.gui.picture import ruler_length
+
+    assert [ruler_length(v) for v in (73, 0.31, 1000, 2.5)] == [50, 0.2, 1000, 2]

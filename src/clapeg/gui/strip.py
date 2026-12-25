@@ -20,7 +20,7 @@ def paint_strip(painter: QPainter, area: QRectF, series: Series, at: float | Non
         painter.setBrush(QColor(colours.slice))
         painter.drawRect(QRectF(area.x(), area.y(), min(3.0, area.width()), area.height()))
     else:
-        step = usual_step(offsets) or (offsets[-1] - offsets[0]) / (len(offsets) - 1)
+        step: float = usual_step(offsets) or (offsets[-1] - offsets[0]) / (len(offsets) - 1)
         scale = area.width() / (offsets[-1] - offsets[0] + step)
         width = step * scale
         gap = 1.0 if single and width >= 3 else 0.0
@@ -30,7 +30,7 @@ def paint_strip(painter: QPainter, area: QRectF, series: Series, at: float | Non
                 painter.drawRect(QRectF(area.x() + (offset - offsets[0]) * scale, area.y(), max(1.0, width - gap), area.height()))
         else:
             start = offsets[0]
-            for low, high in [*series.gaps, (offsets[-1], None)]:
+            for low, high in [*series.gaps, (offsets[-1], offsets[-1])]:
                 painter.drawRect(QRectF(area.x() + (start - offsets[0]) * scale, area.y(), (low - start + step) * scale, area.height()))
                 start = high
         painter.setBrush(QColor(colours.problem))
@@ -64,8 +64,12 @@ class SliceStrip(QWidget):
         self.setVisible(count > 1)
         self.update()
 
+    @property
+    def offsets(self) -> list[float]:
+        return self.series.offsets if self.series else []
+
     def by_position(self) -> bool:
-        return bool(self.series) and len(self.series.offsets) == self.count > 1
+        return len(self.offsets) == self.count > 1
 
     def go(self, index: int) -> None:
         index = max(0, min(self.count - 1, index))
@@ -76,7 +80,7 @@ class SliceStrip(QWidget):
 
     def share(self) -> float:
         if self.by_position():
-            offsets = self.series.offsets
+            offsets = self.offsets
             return (offsets[self.index] - offsets[0]) / (offsets[-1] - offsets[0])
         return self.index / max(1, self.count - 1)
 
@@ -101,7 +105,7 @@ class SliceStrip(QWidget):
     def mouseMoveEvent(self, event) -> None:
         share = max(0.0, min(1.0, event.position().x() / max(1, self.width())))
         if self.by_position():
-            offsets = self.series.offsets
+            offsets = self.offsets
             wanted = offsets[0] + share * (offsets[-1] - offsets[0])
             self.go(min(range(self.count), key=lambda i: abs(offsets[i] - wanted)))
         else:
