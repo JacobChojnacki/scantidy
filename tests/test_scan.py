@@ -1,3 +1,4 @@
+import os
 import shutil
 
 import pytest
@@ -123,7 +124,7 @@ def test_photo_findings(make_photo):
     make_photo("future.jpg", taken="2099:01:01 10:00:00", gps=False, color="blue")
     make_photo("sub/original.jpg", gps=False)
     shutil.copy(make_photo.folder / "sub/original.jpg", make_photo.folder / "sub/original (1).jpg")
-    found = {p.path.rsplit("/", 1)[-1]: codes(p) for p in scan(make_photo.folder).photos}
+    found = {os.path.basename(p.path): codes(p) for p in scan(make_photo.folder).photos}
     assert found["none.jpg"] == {"no-date"}
     assert found["future.jpg"] == {"wrong-date"}
     assert found["original.jpg"] == set() and found["original (1).jpg"] == {"copy"}

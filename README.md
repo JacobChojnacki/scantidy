@@ -10,7 +10,7 @@ had been removed by the authors). Slices were taken out of a copy to show how cl
 
 ## Start
 
-Needs Python 3.11 or newer.
+Needs Python 3.11 or newer. Tested on Linux, macOS and Windows.
 
 ```
 python -m pip install -e .

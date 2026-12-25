@@ -43,7 +43,8 @@ def test_patient_id_cannot_lead_out_of_the_folder(make_scan, tmp_path, patient):
     out.mkdir()
     result = save_sorted(library, library.series, [], out)
     assert result.saved == 1
-    assert [p for p in files(tmp_path) if p.suffix == ".dcm"] == files(result.folder)[:1]
+    (copy,) = [p for p in files(tmp_path) if p.suffix == ".dcm"]
+    assert copy.resolve().is_relative_to(result.folder.resolve() / "Scans" / "CT")
     assert all(len(part) < 70 for _, target in plan_sorted(library.series, []) for part in target.split("/"))
 
 
