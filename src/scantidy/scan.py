@@ -24,6 +24,7 @@ from scantidy.read.files import read_file
 from scantidy.read.links import link_masks
 from scantidy.read.people import link_people
 from scantidy.read.series import group
+from scantidy.read.tables import read_facts
 
 Progress = Callable[[int, int], None]
 
@@ -82,6 +83,7 @@ def scan(
     library.photos.sort(key=lambda p: (p.taken or p.file_date, p.path))
     library.unreadable.sort()
     link_people(library, files)
+    library.facts = read_facts(library, files)
     check_library(library)
     library.seconds = time.perf_counter() - started
     return library

@@ -298,7 +298,7 @@ def test_any_field_can_be_chosen_changed_and_removed(opened, make_scan):
     wait(lambda: asked.pages.currentIndex() == 2)
     assert not asked.show_them.isEnabled()
     asked.low.setText("80")
-    assert asked.left.text() == "2 patients, 2 series" and asked.list.item(0).isHidden()
+    assert asked.left.text() == "2 patients, 2 series" and asked.list.item(1).isHidden()
     asked.high.setText("x")
     assert "not a number" in asked.left.text() and not asked.show_them.isEnabled()
     asked.high.setText("100")
@@ -309,9 +309,69 @@ def test_any_field_can_be_chosen_changed_and_removed(opened, make_scan):
     changed = dialog()
     assert changed.low.text() == "80" and changed.remove.isVisible()
     changed.low.clear(), changed.high.clear()
-    changed.list.item(0).setCheckState(Qt.CheckState.Checked)
+    changed.list.item(1).setCheckState(Qt.CheckState.Checked)
     changed.show_them.click()
     assert [s.patient for s in table.rows] == ["Q0"] and len(row.others) == 1
     row.others[0].click()
     dialog().remove.click()
     assert len(table.rows) == 5 and not row.others
+
+
+def test_columns_of_a_table_get_buttons_and_can_be_spread(opened, make_scan):
+    from scantidy.gui.more import MoreFields
+
+    for i in range(6):
+        make_scan(f"more/{i}", series=f"7.{i}", StudyInstanceUID=f"7.{i}", PatientID=f"Q{i}")
+    rows = "".join(f"Q{i},{'mutant' if i % 3 else 'wildtype'},{40 + i}\n" for i in range(6))
+    (make_scan.folder / "who.csv").write_text("patient,IDH,age\n" + rows)
+    opened.open_folder(str(make_scan.folder))
+    wait(lambda: opened.pages.currentWidget() is opened.found and len(opened.found.library.series) == 8)
+    row = opened.found.settings
+    assert [b.text() for b in row.others] == ["IDH", "age"]
+    row.others[0].click()
+    asked = row.findChildren(MoreFields)[-1]
+    assert asked.pages.currentIndex() == 2 and not asked.back.isVisible()
+    assert [asked.list.item(i).text() for i in range(3)] == ["mutant   (4 patients)", "wildtype   (2 patients)", "Not stored   (1 patient)"]
+    asked.list.item(1).setCheckState(Qt.CheckState.Checked)
+    asked.show_them.click()
+    assert sorted(s.patient for s in opened.found.scans.rows.rows) == ["Q0", "Q3"]
+    assert [b.text() for b in row.others] == ["age", "IDH: wildtype"]
+    dialog = SaveDialog(opened.found.library, opened.found.scopes(), opened)
+    dialog.show()
+    assert not dialog.even.isVisible()
+    dialog.kinds.button(SPLIT).setChecked(True)
+    assert dialog.even.isVisible() and [dialog.spread.itemText(i) for i in range(3)] == ["nothing else", "IDH", "age"]
+
+
+def test_a_folder_that_says_nothing_explains_why(window, tmp_path):
+    import numpy as np
+
+    from scantidy.gui.more import MoreFields
+    from scantidy.read.nifti import make_nifti
+
+    (tmp_path / "n").mkdir()
+    (tmp_path / "n" / "sub-1_t1.nii").write_bytes(make_nifti(np.ones((12, 12, 6), np.int16), np.eye(4)))
+    window.open_folder(str(tmp_path / "n"))
+    wait(lambda: window.pages.currentWidget() is window.found)
+    window.found.settings.more.click()
+    asked = window.found.settings.findChildren(MoreFields)[-1]
+    wait(lambda: asked.pages.currentIndex() == 1)
+    assert asked.nothing.isVisible() and "NIfTI" in asked.nothing.text() and not asked.table.isVisible()
+
+
+def test_any_value_can_be_wanted(opened, make_scan):
+    from scantidy.gui.more import MoreFields
+
+    for i in range(6):
+        make_scan(f"more/{i}", series=f"7.{i}", StudyInstanceUID=f"7.{i}", PatientID=f"Q{i}")
+    (make_scan.folder / "who.csv").write_text("patient,name,value\n" + "".join(f"Q{i},TP53,R{i}C\nQ{i},IDH,{i % 2}\n" for i in range(4)))
+    opened.open_folder(str(make_scan.folder))
+    wait(lambda: opened.pages.currentWidget() is opened.found and len(opened.found.library.series) == 8)
+    row = opened.found.settings
+    fact = next(f for f in opened.found.library.facts if f.title == "TP53")
+    row.open_more(start=fact.fresh())
+    asked = row.findChildren(MoreFields)[-1]
+    assert asked.list.item(0).text() == "Any value   (4 patients)"
+    asked.list.item(0).setCheckState(Qt.CheckState.Checked)
+    asked.show_them.click()
+    assert len(opened.found.scans.rows.rows) == 4 and row.others[-1].text() == "TP53: any value"

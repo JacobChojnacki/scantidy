@@ -49,7 +49,7 @@ def test_scans_are_found(clinic, asked, patients):
 
 
 @pytest.mark.parametrize("asked, answer", [
-    ("EchoTme=3", "Did you mean EchoTime"), ("Nonsense123=3", "has no field"), ("PixelData=1", "single value"), ("EchoTime=80..x", "not a number"),
+    ("EchoTme=3", "Did you mean EchoTime"), ("Nonsense123=3", "Neither DICOM nor a table"), ("PixelData=1", "single value"), ("EchoTime=80..x", "not a number"),
     ("PatientSex=1..2", "holds words"), ("StudyDate=5..6", "not a date"), ("EchoTime=77", "There is: 30, 93, not stored"),
 ])  # fmt: skip
 def test_mistakes_are_explained(clinic, asked, answer):

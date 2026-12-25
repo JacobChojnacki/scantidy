@@ -12,6 +12,7 @@ The apps are not signed, so macOS and Windows warn when they are opened for the 
 - Microscope slides (SVS, tiled TIFF), NRRD and MetaImage
 - NIfTI volumes with segmentations on the same grid
 - Find patients by manufacturer, scanner, tube voltage, kernel, or any other DICOM field, also by a range
+- Use what CSV tables in the folder say about the patients: find them by it, or spread it evenly in a split
 - A split that keeps all kinds of images of a patient together, also when scans and slides use different numbers
 - A new window: problems on the left, a large view with zoom, a ruler and CT windows
 

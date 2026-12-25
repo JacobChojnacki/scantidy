@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLayout, QLayoutItem, QMenu, QPushButton, QVBoxLayout, QWidget
 
-from scantidy.fields import Field, is_asked
+from scantidy.fields import Fact, Field
 from scantidy.gui.basics import MenuButton, button, label
 from scantidy.gui.more import MoreFields
 from scantidy.model import Library, Series, plural
+from scantidy.read.tables import main_facts
 from scantidy.settings import SETTINGS, Choice, Setting, how_many, values_in
 
 
@@ -33,9 +36,10 @@ class SettingsRow(QWidget):
             made.setMenu(menu)
             self.buttons[setting] = made
             self.line.addWidget(made)
+        self.facts: list[Fact] = []
         self.others: list[QPushButton] = []
         self.more = button("More fields", "filter", self.open_more)
-        self.more.setToolTip("Any field of the DICOM files, for example the echo time or the age of the patient")
+        self.more.setToolTip("Any field of the DICOM files, and what tables in the folder say about the patients")
         self.line.addWidget(self.more)
         self.whole = QCheckBox("Everything of these patients")
         self.whole.setToolTip("Also their other scans, slides and segmentations, so that each patient stays complete")
@@ -64,10 +68,12 @@ class SettingsRow(QWidget):
         self.names = {}
         for setting in SETTINGS:
             values = values_in(library.series, setting, library)
-            everywhere = len(values) == 1 and all(setting.of(s) for s in library.series)
+            kinds = {s.kind for s in library.series if setting.of(s)}  # a slide has no thickness, so it cannot differ in it
+            everywhere = len(values) == 1 and all(setting.of(s) for s in library.series if s.kind in kinds)
             if values and not everywhere:
                 self.names[setting] = {name.casefold(): name for name, _ in values}
-        self.more.setVisible(any(map(is_asked, library.series)))
+        self.facts = main_facts(library)
+        self.more.setVisible(bool(library.series))
         self.refresh()
 
     def fill(self, setting: Setting) -> None:
@@ -93,8 +99,8 @@ class SettingsRow(QWidget):
         self.refresh()
         self.changed.emit()
 
-    def open_more(self, change: Field | None = None) -> None:
-        dialog = MoreFields(self.library, self.choice, change, self)
+    def open_more(self, change: Field | None = None, start: Field | None = None) -> None:
+        dialog = MoreFields(self.library, self.choice, change, start, self)
         dialog.chosen.connect(lambda made: self.set_field(change, made))
         dialog.removed.connect(lambda old: self.set_field(old, None))
         dialog.open()
@@ -131,14 +137,23 @@ class SettingsRow(QWidget):
             made.hide()
             made.deleteLater()
         self.others = []
+        taken = {f.tag for f in self.choice.fields}
+        for fact in self.facts:
+            if fact.tag not in taken:
+                self.add_button(fact.title, lambda f=fact: self.open_more(start=f.fresh()))
+        self.line.removeWidget(self.more)
+        self.line.addWidget(self.more)
         for wanted in self.choice.fields:
-            made = button(f"{wanted.title}: {wanted.wanted()}".replace("&", "&&"), "filter", lambda f=wanted: self.open_more(f))
-            made.setProperty("on", True)
-            self.line.addWidget(made)
-            made.show()
-            self.others.append(made)
+            self.add_button(f"{wanted.title}: {wanted.wanted()}", lambda f=wanted: self.open_more(f)).setProperty("on", True)
         for part in (self.below, self.whole, self.clear):
             part.setVisible(bool(self.choice))
+
+    def add_button(self, text: str, action: Callable) -> QPushButton:
+        made = button(text.replace("&", "&&"), "filter", action)
+        self.line.addWidget(made)
+        made.show()
+        self.others.append(made)
+        return made
 
     def count(self, rows: list[Series], searched: bool) -> None:
         """How much is left, as soon as something is chosen or searched for."""

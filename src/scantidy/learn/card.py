@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import date
 from functools import partial
 from pathlib import Path
 
 from scantidy import __version__
+from scantidy.fields import UNKNOWN
 from scantidy.learn.cases import PARTS, Case, kinds_of
 from scantidy.learn.recognise import SAME
 from scantidy.model import Library, Photo, Series, plural
@@ -29,6 +30,19 @@ def remarks_on_people(library: Library, cases: list[Case]) -> list[str]:
         where = Counter(g[0].part for g in groups if kinds_of(g) == kind)
         shown = ", ".join(f"{where[p]:,} in {p}" for p in PARTS if any(g[0].part == p for g in groups))
         found.append(f"{kind.replace(', ', ' and ')}: {plural(count, 'patient')}, {shown}.")
+    return found
+
+
+def remarks_on_facts(facts: list[str], cases: list[Case]) -> list[str]:
+    """How well each fact from a table was spread, in patients: "IDH in train / validation / test: mutant 62 / 13 / 14"."""
+    people = {(c.group, c.patient): c for c in cases}.values()
+    parts = [p for p in PARTS if any(c.part == p for c in cases)]
+    found = []
+    for number, fact in enumerate(facts):
+        counts = Counter((c.about[number], c.part) for c in people)
+        order = sorted({said for said, _ in counts}, key=lambda v: (v == UNKNOWN, -sum(counts[v, p] for p in parts), v))
+        shown = ", ".join(f"{said} {' / '.join(f'{counts[said, p]:,}' for p in parts)}" for said in order)
+        found.append(f"{fact} in {' / '.join(parts)}: {shown}.")
     return found
 
 
@@ -114,7 +128,9 @@ def with_label(label: str, cases: list[Case]) -> int:
     return sum(c.label == label for c in cases)
 
 
-def card(library: Library, cases: list[Case], notes: list[str], seed: int, shares: tuple[float, float, float]) -> str:
+def card(
+    library: Library, cases: list[Case], notes: list[str], seed: int, shares: tuple[float, float, float], facts: Sequence[str] = ()
+) -> str:
     """A dataset card: what the files can tell, and which questions only a person can answer."""
     parts = [p for p in PARTS if any(c.part == p for c in cases)]
     lines = ["# Dataset card", "", f"Written by scantidy {__version__} on {date.today()}. It contains no patient names or IDs.", ""]
@@ -163,7 +179,7 @@ def card(library: Library, cases: list[Case], notes: list[str], seed: int, share
     lines += [
         "## How it was divided", "",
         f"Shares {' / '.join(f'{100 * s / sum(shares):.0f}' for s in shares)}, seed {seed}. A group is everything tied together by patient ID, "
-        f"name and birth date, study, or equal look (similarity {SAME} or more). Groups are never cut. Label, kinds of images, manufacturer and sex are spread evenly.", "",
+        f"name and birth date, study, or equal look (similarity {SAME} or more). Groups are never cut. {', '.join(['Label', 'kinds of images', 'manufacturer', 'sex', *facts])} are spread evenly.", "",
         "## To be answered by you", "",
         *(f"- {q}" for q in (
             "What is the data meant for, and what should it not be used for?", "Where does it come from, and who agreed to its use?",

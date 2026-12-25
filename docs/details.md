@@ -29,6 +29,12 @@ Fields outside the short list that is read when a folder is opened are read when
 of a series, and from all of them if these three differ, as the tube current does. Fields inside sequences are found as well, except in
 sequences about other images. A segmentation has the settings of its scan. NIfTI files do not store any of this.
 
+**Tables next to the images.** NIfTI files hold only the image. What is known about the patients is then often in a CSV table, and if one
+lies in the folder, its columns can be chosen like DICOM fields. Two shapes are understood: one row per patient with a column for each
+fact, and one row per fact with the columns patient, name and value. The table is found by the patient IDs in it. Facts that divide most
+patients into a few groups, such as IDH status, get a button of their own; all others are under *More fields*. *Any value* finds everyone
+for whom something is stored, for example every patient with any mutation of a gene. Columns with file names or notes are left out.
+
 *Everything of these patients* adds their other scans, slides and segmentations.
 
 ## Copies
@@ -45,6 +51,9 @@ volumes and one of all structures. Scans with missing or uneven slices are refus
 who have several kinds of images, such as MR and slides, are spread evenly over the parts. `patients.csv` has one row per patient and one
 column per kind of image, `labels to check.csv` lists labels that do not fit their image, and a dataset card says what the data holds.
 
+`--even IDH`, or *Also spread evenly* in the window, spreads a column of a table evenly as well. The result says how many patients of each
+group are in each part. Columns with more than 12 different values cannot be spread.
+
 When scans and slides come from two archives, one person often has two numbers. If a CSV table in the folder has both numbers in one
 row, they are joined without asking for anything, and the result names the table. A table that leaves doubt joins nobody. Patients on
 JPEG files are read from names like `sub-01`, or from `--patients who.csv` (columns `file` and `patient`). `--keep files.csv` leaves
@@ -56,12 +65,12 @@ Every command except `forget` can be limited: `--find "mr brain"` by words, and 
 
 ```
 scantidy check   FOLDER                 list all problems; exit code 1 if there are any
-scantidy fields  FOLDER                 list the DICOM fields in the files, with examples
+scantidy fields  FOLDER                 list the DICOM fields and columns of tables, with examples
 scantidy table   FOLDER OUT.csv         one row per series (--patients, --structures, --images, --photos, --statistics)
 scantidy copy    FOLDER TO              sorted copy
 scantidy share   FOLDER TO              copy without patient details (--research, --keep-faces)
 scantidy volumes FOLDER TO              NIfTI volumes with segmentations (--keep-faces)
-scantidy split   FOLDER TO              leak-free split (--shares 70 15 15, --seed, --keep, --patients, --photos)
+scantidy split   FOLDER TO              leak-free split (--shares 70 15 15, --seed, --keep, --patients, --even, --photos)
 scantidy forget  FOLDER                 delete what scantidy remembers about a folder
 ```
 
@@ -73,7 +82,8 @@ scantidy forget  FOLDER                 delete what scantidy remembers about a f
 | `--with EchoTime=80..120` | any DICOM field, by a range |
 | `--with PatientAge=65..` | 65 years or older |
 | `--with StudyDate=2024..` | since 2024 |
-| `--with ContrastBolusAgent=none` | nothing stored in this field |
+| `--with ContrastBolusAgent=any` | something stored in this field; `none` finds the others |
+| `--with IDH=mutant` | a column of a table in the folder |
 | `--with 0019,100C=1000` | a private field, by its number |
 
 `--whole-patients` adds everything else of the patients found.

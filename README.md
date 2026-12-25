@@ -27,6 +27,7 @@ photos. Turn the mouse wheel to move through the slices. Marked structures are d
 number used for two people.
 
 **3. Find the patients you need.** By manufacturer, tube voltage, kernel, or any other DICOM field, such as an echo time from 80 to 120.
+If a CSV table with patient data lies in the folder, its columns work too: IDH status, age, diagnosis.
 
 ![Buttons for manufacturer, scanner, tube voltage and kernel above the list](docs/filter.png)
 
@@ -37,7 +38,7 @@ number used for two people.
 | **Sorted copy** | Folders by patient and study |
 | **Copy without patient details** | Names, dates, writing in images and faces are removed |
 | **Volumes for research** | One NIfTI file per scan, masks on the same grid |
-| **Split** | Training, validation and test. A patient is never in two parts, also when scans and slides use different numbers |
+| **Split** | Training, validation and test. A patient is never in two parts, also when scans and slides use different numbers. Diagnosis or IDH status can be spread evenly |
 | **Table** | Patients, scans and structures as CSV |
 
 ## Good to know

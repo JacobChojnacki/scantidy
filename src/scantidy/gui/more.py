@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )  # fmt: skip
 
-from scantidy.fields import Field, fields_here, find_field, read_field, values_here
+from scantidy.fields import ANY, Fact, Field, everything_here, examples, find_field, read_field, values_here
 from scantidy.gui.basics import button, label
 from scantidy.gui.work import Work
 from scantidy.model import Library, Series, plural
@@ -34,7 +34,9 @@ class MoreFields(QDialog):
     chosen = Signal(object)  # a Field
     removed = Signal(object)
 
-    def __init__(self, library: Library, choice: Choice, change: Field | None = None, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, library: Library, choice: Choice, change: Field | None = None, start: Field | None = None, parent: QWidget | None = None
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Choose by any field")
         self.resize(620, 560)
@@ -45,10 +47,11 @@ class MoreFields(QDialog):
         for page in (self.build_wait(), self.build_fields(), self.build_values()):
             self.pages.addWidget(page)
         QVBoxLayout(self).addWidget(self.pages)
-        if change:
-            self.show_values(change)
+        self.alone = change is not None or start is not None  # came straight to the values
+        if first := change or start:
+            self.show_values(first)
         else:
-            self.run("Looking which fields there are", fields_here, self.show_fields, library)
+            self.run("Looking which fields there are", everything_here, self.show_fields, library)
 
     # ---- reading
 
@@ -93,8 +96,8 @@ class MoreFields(QDialog):
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search, e.g. echo time, age, tube current")
         self.search.setClearButtonEnabled(True)
-        self.model = QStandardItemModel(0, 2)
-        self.model.setHorizontalHeaderLabels(["Field", "Found in this folder"])
+        self.model = QStandardItemModel(0, 3)
+        self.model.setHorizontalHeaderLabels(["Field", "From", "Values"])
         self.proxy = QSortFilterProxyModel()
         self.proxy.setSourceModel(self.model)
         self.proxy.setFilterCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
@@ -108,27 +111,37 @@ class MoreFields(QDialog):
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.horizontalHeader().setHighlightSections(False)
         self.table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft)
-        self.table.setColumnWidth(0, 230)
+        self.table.setColumnWidth(0, 210)
+        self.table.setColumnWidth(1, 110)
         self.table.clicked.connect(self.pick_field)
         self.table.activated.connect(self.pick_field)
         self.other = button("", "link", self.pick_other)
         self.other.hide()
         self.search.textChanged.connect(self.narrow)
         self.search.returnPressed.connect(self.pick_first)
+        self.nothing = label(
+            "The files in this folder say nothing about the patient or the scanner. NIfTI files never do.\n\n"
+            "If you have a table with patient IDs, for example with age or diagnosis, save it as CSV in this folder and open the folder again. "
+            "Its columns then appear here.",
+            "quiet",
+        )
         layout.addWidget(self.search)
+        layout.addWidget(self.nothing)
         layout.addWidget(self.table, 1)
         layout.addWidget(self.other, 0, Qt.AlignmentFlag.AlignLeft)
         return page
 
     def show_fields(self, found: list[tuple[Field, list[str]]]) -> None:
         for field, values in found:
-            more = f", and {len(values) - 5} more" if len(values) > 5 else ""
-            row = [QStandardItem(field.title), QStandardItem(", ".join(values[:5]) + more)]
+            source = field.source if isinstance(field, Fact) else "DICOM"
+            row = [QStandardItem(field.title), QStandardItem(source.rsplit("/", 1)[-1]), QStandardItem(examples(values, 5))]
             for item in row:
                 item.setEditable(False)
                 item.setToolTip(item.text())
             row[0].setData(field, FIELD)
             self.model.appendRow(row)
+        self.nothing.setVisible(not found)
+        self.table.setVisible(bool(found))
         self.pages.setCurrentIndex(1)
         self.search.setFocus()
 
@@ -144,7 +157,7 @@ class MoreFields(QDialog):
 
     def pick_field(self, index) -> None:
         found = self.proxy.index(index.row(), 0).data(FIELD)
-        self.read(Field(found.tag, found.title, found.vr))
+        self.read(found.fresh())
 
     def pick_first(self) -> None:
         if self.proxy.rowCount():
@@ -208,14 +221,17 @@ class MoreFields(QDialog):
             box.setText("" if limit is None else field.show(limit))
         self.list.blockSignals(True)
         self.list.clear()
+        known = {self.library.person(s) for s in self.rest if any(field.of(s) or ())} - {""}
+        if len(values) > 3 and values[-1][0] == "":  # known only for some: a mutation, a drug, a contrast agent
+            values.insert(0, (ANY, len(known)))
         for value, people in values[:MOST]:
-            item = QListWidgetItem(f"{value or 'Not stored'}   ({plural(people, 'patient')})")
+            item = QListWidgetItem(f"{'Any value' if value == ANY else value or 'Not stored'}   ({plural(people, 'patient')})")
             item.setData(FIELD, value.casefold())
             item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(Qt.CheckState.Checked if value.casefold() in field.values else Qt.CheckState.Unchecked)
             self.list.addItem(item)
         self.list.blockSignals(False)
-        self.back.setVisible(self.change is None)
+        self.back.setVisible(not self.alone)
         self.remove.setVisible(self.change is not None)
         self.pages.setCurrentIndex(2)
         self.count()
@@ -223,11 +239,12 @@ class MoreFields(QDialog):
     def wanted(self) -> Field:
         """A new field, so that nothing changes in the window before the person agrees."""
         assert self.field is not None
-        made = Field(self.field.tag, self.field.title, self.field.vr, self.field.found)
+        made = self.field.fresh()
         if made.ranged:
             made.limit(self.low.text(), self.high.text())
         items = [self.list.item(i) for i in range(self.list.count())]
-        made.values = {i.data(FIELD) for i in items if i.checkState() == Qt.CheckState.Checked and made.inside(i.data(FIELD))}
+        ticked = {i.data(FIELD) for i in items if i.checkState() == Qt.CheckState.Checked}
+        made.values = {v for v in ticked if v == ANY or made.inside(v)}
         return made
 
     def count(self, *_) -> None:
@@ -239,7 +256,7 @@ class MoreFields(QDialog):
             self.show_them.setEnabled(False)
             return
         for item in (self.list.item(i) for i in range(self.list.count())):
-            item.setHidden(not wanted.inside(item.data(FIELD)))
+            item.setHidden(item.data(FIELD) != ANY and not wanted.inside(item.data(FIELD)))
         empty = not wanted.values and wanted.low is None and wanted.high is None
         found: list[Series] = [] if empty else [s for s in self.rest if wanted.fits(s)]
         self.left.setText(

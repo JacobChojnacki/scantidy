@@ -29,15 +29,15 @@ def parser() -> argparse.ArgumentParser:
         words = ", ".join(s.word for s in SETTINGS)
         command.add_argument(
             "--with", dest="settings", action="append", default=[], metavar="SETTING=VALUE",
-            help=f"only scans made like this, e.g. --with voltage=120 --with kernel=B30. Settings: {words}; or any DICOM field, "
-            "also with a range: EchoTime=80..120, PatientAge=65.., PatientSex=F, ContrastBolusAgent=none",
+            help=f"only scans made like this, e.g. --with voltage=120 --with kernel=B30. Settings: {words}; or any DICOM field or column of a table in the folder, "
+            "also with a range: EchoTime=80..120, PatientSex=F, IDH=mutant, ContrastBolusAgent=any (or none)",
         )  # fmt: skip
         command.add_argument("--whole-patients", action="store_true", help="with --with: everything of the patients who have such a scan")
         return command
 
     add("open", "Open the window with a folder")
     add("check", "List all problems. Ends with code 1 when there are any")
-    add("fields", "List the DICOM fields in the files, with examples, to use with --with")
+    add("fields", "List the DICOM fields and what tables in the folder say, with examples, to use with --with")
     table = add("table", "Save the metadata as a CSV table", "CSV file to write")
     kind = table.add_mutually_exclusive_group()
     kind.add_argument("--images", action="store_true", help="one row per image instead of one per series")
@@ -58,6 +58,9 @@ def parser() -> argparse.ArgumentParser:
     )
     split.add_argument("--shares", nargs=3, type=float, default=(70, 15, 15), metavar=("TRAIN", "VAL", "TEST"), help="default: 70 15 15")
     split.add_argument("--seed", type=int, default=0, help="another number gives another split")
+    split.add_argument(
+        "--even", action="append", default=[], metavar="COLUMN", help="also spread this evenly; from a table in the folder, e.g. --even IDH"
+    )
     split.add_argument("--photos", action="store_true", help="divide the photos instead of the scans")
     split.add_argument(
         "--patients", default="", metavar="TABLE.CSV", help="who is on which picture: a CSV with the columns file and patient"
@@ -150,6 +153,7 @@ def command_line(options: argparse.Namespace) -> int:
             options.keep,
             options.photos,
             options.patients,
+            options.even,
             show_progress,
         )
         for part, (groups, count) in result.counts.items():
@@ -184,10 +188,11 @@ def command_line(options: argparse.Namespace) -> int:
 def list_fields(library: Library) -> int:
     from pydicom.datadict import keyword_for_tag
 
-    from scantidy.fields import fields_here
+    from scantidy.fields import everything_here, examples
 
-    for found, values in fields_here(library, show_progress):
-        print(f"{keyword_for_tag(found.tag):36}{', '.join(values[:6])}{f' and {len(values) - 6} more' if len(values) > 6 else ''}")
+    for found, values in everything_here(library, show_progress):
+        name = found.tag if isinstance(found.tag, str) else keyword_for_tag(found.tag)
+        print(f"{name:36}{examples(values, 6)}")
     return 0
 
 

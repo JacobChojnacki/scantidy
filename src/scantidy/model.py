@@ -169,11 +169,16 @@ class Library:
     stopped: bool = False
     people: dict[str, str] = field(default_factory=dict)  # patient ID in small letters -> the ID used for this person everywhere
     people_from: list[str] = field(default_factory=list)  # the tables in the folder that said so
+    facts: list[Any] = field(default_factory=list, repr=False)  # what tables in the folder say about the patients
     fields: dict[int, Any] = field(default_factory=dict, repr=False)  # DICOM fields read later, because somebody asked
 
     def person(self, item: Series | Photo) -> str:
         """The patient. One name for everyone who has several IDs, as when scans and slides come from two archives."""
         return self.people.get(item.patient.casefold(), item.patient)
+
+    @property
+    def items(self) -> list[Series | Photo]:
+        return [*self.series, *self.photos]
 
     @property
     def patient_count(self) -> int:

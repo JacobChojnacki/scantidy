@@ -1,4 +1,4 @@
-"""Choose scans by any DICOM field: one of its values, or a range such as an echo time of 80 to 120 ms.
+"""Choose scans by any DICOM field, or by what a table says about the patients: one of the values, or a range such as an echo time of 80 to 120 ms.
 
 Opening a folder reads only a short list of fields, which keeps it fast. Any other field is read when somebody
 asks for it, and then remembered until the folder is closed.
@@ -12,7 +12,8 @@ import warnings
 
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from typing import Any
 
 import pydicom
 
@@ -31,6 +32,9 @@ NUMBERS = {"DS", "IS", "FL", "FD", "US", "SS", "UL", "SL", "SV", "UV"}
 NOT_ONE_VALUE = {"SQ", "OB", "OW", "OF", "OD", "OL", "OV", "UN", "UT", "OB or OW", "US or SS or OW", "US or OW"}
 OF_OTHERS = ("Referenced", "Source", "RequestAttributes", "Original", "Related", "Predecessor")  # sequences about other images
 SAMPLE = 60  # series looked at to list which fields there are
+MOST_GROUPS = 12  # with more, a split cannot spread them evenly
+UNKNOWN = "not stored"
+ANY = "*"  # as a wanted value: anything, as long as something is stored
 UNIT = {"Y": 1, "M": 12, "W": 52.18, "D": 365.25}
 
 
@@ -38,7 +42,7 @@ UNIT = {"Y": 1, "M": 12, "W": 52.18, "D": 365.25}
 class Field:
     """One DICOM field, what each series says in it, and what is wanted."""
 
-    tag: BaseTag
+    tag: BaseTag | str
     title: str
     vr: str
     found: dict[str, tuple[str, ...]] = field(default_factory=dict, repr=False)  # first file of a series -> its values
@@ -54,17 +58,27 @@ class Field:
         """What a series says. None if it is no DICOM file, because then nobody can know."""
         return self.found.get((series.scan or series).first.path)
 
+    @staticmethod
+    def number(value: str) -> float | None:
+        return as_number(value)
+
+    def fresh(self) -> Field:
+        """The same field, with nothing chosen yet."""
+        return replace(self, values=set(), low=None, high=None)
+
     def inside(self, value: str) -> bool:
         if self.low is None and self.high is None:
             return True
-        number = as_number(value)
+        number = self.number(value)
         return number is not None and (self.low is None or number >= self.low) and (self.high is None or number <= self.high)
 
     def fits(self, series: Series) -> bool:
         said = self.of(series)
         if said is None:
             return False
-        return any(self.inside(v) and (not self.values or v.casefold() in self.values) for v in said or ("",))
+        return any(
+            self.inside(v) and (not self.values or v.casefold() in self.values or (v != "" and ANY in self.values)) for v in said or ("",)
+        )
 
     def show(self, limit: float) -> str:
         return show_number(limit, self.vr).removesuffix(" years")
@@ -77,9 +91,41 @@ class Field:
         low, high = (show_number(v, self.vr) for v in (self.low, self.high))
         limits = f"{low} to {high}" if low and high else f"{low} or more" if low else f"{high} or less" if high else ""
         names = {v.casefold(): v for said in self.found.values() for v in said}
-        chosen = [names.get(v, "Not stored") for v in sorted(self.values)]
+        chosen = [names.get(v, "any value" if v == ANY else "not stored") for v in sorted(self.values)]
         more = f" +{len(chosen) - 1}" if len(chosen) > 1 else ""
         return ", ".join(filter(None, (limits, f"{chosen[0]}{more}" if chosen else "")))
+
+
+@dataclass
+class Fact(Field):
+    """What a table in the folder says about the patients. It holds for every image of a patient."""
+
+    source: str = ""  # the table
+    who: Callable[[Any], str] = field(default=lambda item: item.patient, repr=False)
+
+    def of(self, series: Series) -> tuple[str, ...]:
+        return self.about(self.who(series))
+
+    def about(self, person: str) -> tuple[str, ...]:
+        return self.found.get(person.casefold(), ())
+
+    @staticmethod
+    def number(value: str) -> float | None:
+        """ "51 months, died" -> 51"""
+        found = re.match(r"-?\d+(\.\d+)?", value)
+        return float(found[0]) if found else None
+
+    @property
+    def spreads(self) -> bool:
+        return 1 <= len(self.groups()) <= MOST_GROUPS
+
+    def groups(self) -> list[str]:
+        return sorted({v for said in self.found.values() for v in said}, key=lambda v: (self.number(v) or 0 if self.ranged else 0, v))
+
+
+def find_fact(name: str, library: Library) -> Fact | None:
+    plain = " ".join(name.replace("_", " ").split()).casefold()
+    return next((f.fresh() for f in library.facts if f.title.casefold() == plain), None)
 
 
 # ---- names
@@ -95,7 +141,9 @@ def find_field(name: str) -> Field:
         keyword = keywords.get(plain.casefold())
         if not keyword:
             close = [keywords[k] for k in difflib.get_close_matches(plain.casefold(), keywords, n=3, cutoff=0.7)]
-            raise ValueError(f"DICOM has no field “{name.strip()}”." + (f" Did you mean {' or '.join(close)}?" if close else ""))
+            raise ValueError(
+                f"Neither DICOM nor a table in the folder has “{name.strip()}”." + (f" Did you mean {' or '.join(close)}?" if close else "")
+            )
         tag = Tag(keyword)
     try:
         title, vr = dictionary_description(tag), dictionary_VR(tag)
@@ -226,6 +274,8 @@ def read_field(
     """Fill in what every series says. The second time it is known already."""
     from scantidy.save.workers import in_workers
 
+    if isinstance(wanted.tag, str):
+        return wanted  # a fact from a table
     if known := library.fields.get(int(wanted.tag)):
         wanted.found, wanted.vr = known
         return wanted
@@ -258,7 +308,8 @@ def values_here(wanted: Field, series: Iterable[Series], library: Library) -> li
             names.setdefault(value.casefold(), value)
             people[value.casefold()].add(library.person(s) or s.uid)
     if wanted.ranged:
-        order = sorted(names, key=lambda v: (v == "", as_number(v) if as_number(v) is not None else float("inf"), v))
+        numbers = {v: wanted.number(v) for v in names}
+        order = sorted(names, key=lambda v: (v == "", float("inf") if (n := numbers[v]) is None else n, v))
     else:
         order = sorted(names, key=lambda v: (v == "", -len(people[v]), v))
     return [(names[v], len(people[v])) for v in order]
@@ -296,6 +347,18 @@ def fields_here(
     return [(fields[t], in_order(values[t], fields[t])) for t in order]
 
 
+def everything_here(
+    library: Library, progress: Progress = lambda done, total: None, stop: Callable[[], bool] = lambda: False
+) -> list[tuple[Field, list[str]]]:
+    """What the tables say comes first, then the fields of the DICOM files."""
+    return [*((f.fresh(), f.groups()) for f in library.facts), *fields_here(library, progress, stop)]
+
+
+def examples(values: list[str], most: int) -> str:
+    mark = "; " if any("," in v for v in values) else ", "
+    return mark.join(values[:most]) + (f"{mark}and {len(values) - most:,} more" if len(values) > most else "")
+
+
 def in_order(values: Counter[str], of: Field) -> list[str]:
     return sorted(values, key=lambda v: as_number(v) or 0) if of.ranged else [v for v, _ in values.most_common()]
 
@@ -324,7 +387,7 @@ def text_of(element: pydicom.DataElement) -> str:
 
 def read_wish(name: str, value: str, library: Library, progress: Progress = lambda done, total: None) -> Field:
     """EchoTime=80..120, PatientSex=F, ContrastBolusAgent=none"""
-    wanted = read_field(library, find_field(name), progress)
+    wanted = find_fact(name, library) or read_field(library, find_field(name), progress)
     there = [v for v, _ in values_here(wanted, library.series, library)]
     if ".." in value:
         if not wanted.ranged:
@@ -336,12 +399,17 @@ def read_wish(name: str, value: str, library: Library, progress: Progress = lamb
         wanted.values = {""}
         if "" in there:
             return wanted
+    elif value.casefold() == "any":
+        wanted.values = {ANY}
+        if any(there):
+            return wanted
     else:
         asked = value.casefold()
-        same = [v for v in there if v and (v.casefold() == asked or (wanted.ranged and as_number(v) == as_number(asked) is not None))]
+        same = [
+            v for v in there if v and (v.casefold() == asked or (wanted.ranged and wanted.number(v) == wanted.number(asked) is not None))
+        ]
         wanted.values = {v.casefold() for v in same or ([] if wanted.ranged else [v for v in there if asked in v.casefold()])}
         if wanted.values:
             return wanted
     known = [v or "not stored" for v in there]
-    more = f" and {len(known) - 12} more" if len(known) > 12 else ""
-    raise ValueError(f"No scan here has {wanted.title} {value}. There is: {', '.join(known[:12]) or 'nothing'}{more}.")
+    raise ValueError(f"No scan here has {wanted.title} {value}. There is: {examples(known, 12) or 'nothing'}.")

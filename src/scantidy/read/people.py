@@ -6,24 +6,21 @@ Joining two strangers would be worse than not joining, so a table counts only if
 
 from __future__ import annotations
 
-import csv
 import os
 import re
 
 from itertools import combinations
 
 from scantidy.model import Library
-
-LARGEST = 20_000_000  # bytes; tables of patients are small
-FEWEST = 2  # patients that both columns must know
+from scantidy.read.tables import FEWEST, open_table, table_files
 
 
 def link_people(library: Library, files: dict[str, tuple[int, int]]) -> None:
     known = {s.patient.casefold() for s in library.series} | {p.patient.casefold() for p in library.photos}
     known.discard("")
     facts = facts_of_patients(library)
-    for path in sorted(files):
-        if len(known) < 2 or not path.lower().endswith((".csv", ".tsv")) or files[path][0] > LARGEST:
+    for path in table_files(files):
+        if len(known) < 2:
             continue
         joined = read_links(path, known, facts)
         if any(a.casefold() in known and b.casefold() in known for a, b in joined):
@@ -42,15 +39,7 @@ def facts_of_patients(library: Library) -> dict[str, tuple[str, str]]:
 
 def read_links(path: str, known: set[str], facts: dict[str, tuple[str, str]]) -> list[tuple[str, str]]:
     """Pairs of IDs that mean the same person. Empty if the table does not say it clearly."""
-    try:
-        with open(path, newline="", encoding="utf-8-sig") as stream:
-            first = stream.readline()
-            stream.seek(0)
-            mark = max(",;\t", key=first.count)
-            head, *rows = csv.reader(stream, delimiter=mark)
-    except (OSError, ValueError, csv.Error):  # empty, not a table, or in an old encoding
-        return []
-    columns = [[r[c].strip() if c < len(r) else "" for r in rows] for c in range(len(head))]
+    _, columns = open_table(path)
     good = [c for c in columns if len(known & {v.casefold() for v in c}) >= FEWEST]
     pairs: list[tuple[str, str]] = []
     for a, b in combinations(good, 2):

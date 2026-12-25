@@ -33,6 +33,7 @@ class Case:
     facts: dict[str, str]
     links: list[tuple] = field(default_factory=list)  # equal links tie cases together
     label: str = ""
+    about: tuple[str, ...] = ()  # what tables say about the patient, if it is to be spread evenly
     given: str = ""  # the part it already is in, by folder name
     group: int = -1
     part: str = ""

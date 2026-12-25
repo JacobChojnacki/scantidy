@@ -13,11 +13,12 @@ import hashlib
 import os
 
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import date
 from pathlib import Path
 
-from scantidy.learn.card import card, remarks, remarks_on_people
+from scantidy.fields import MOST_GROUPS, UNKNOWN, Fact, find_fact
+from scantidy.learn.card import card, remarks, remarks_on_facts, remarks_on_people
 from scantidy.learn.cases import PARTS, Case, kinds_of, make_cases, tie
 from scantidy.learn.labels import doubtful_labels
 from scantidy.learn.recognise import Look, find_equal, look
@@ -30,7 +31,8 @@ from scantidy.scan import Progress
 
 
 def divide(cases: list[Case], shares: tuple[float, float, float], seed: int = 0, earlier: dict[str, str] | None = None) -> None:
-    """Give each group a part. Labels, kinds of images, manufacturers and sexes are spread evenly; the same seed gives the same.
+    """Give each group a part. Labels, kinds of images, manufacturers and sexes are spread evenly, and what
+    was asked for from a table; the same seed gives the same.
 
     `earlier` maps files to the part they had before: they stay there, so a test set stays unseen when data is added.
     """
@@ -50,6 +52,10 @@ def divide(cases: list[Case], shares: tuple[float, float, float], seed: int = 0,
     def order(members: list[Case]) -> str:
         return hashlib.sha256(f"{seed}:{min(c.key for c in members)}".encode()).hexdigest()
 
+    def groups_of(members: list[Case]) -> list[tuple]:
+        """What a person counts for: the exact combination, and each fact from a table for itself."""
+        return [stratum(members), *((number, said) for number, said in enumerate(members[0].about))]
+
     total: Counter[str] = Counter()
     inside: dict[tuple, Counter[str]] = defaultdict(Counter)
 
@@ -57,7 +63,8 @@ def divide(cases: list[Case], shares: tuple[float, float, float], seed: int = 0,
         for case in members:
             case.part = part
         total[part] += 1
-        inside[stratum(members)][part] += 1
+        for own in groups_of(members):
+            inside[own][part] += 1
 
     free = []
     for members in sorted(groups.values(), key=order):
@@ -66,12 +73,12 @@ def divide(cases: list[Case], shares: tuple[float, float, float], seed: int = 0,
             raise ValueError(f"The earlier split has the same person or image in {' and '.join(sorted(before))}: {members[0].paths[0]}")
         put(members, before.pop()) if before else free.append(members)
     for left, members in zip(range(len(free), 0, -1), free):
-        here = inside[stratum(members)]
+        counts = [total, *(inside[own] for own in groups_of(members))]
         empty = [p for p in share if not total[p]]
 
-        def lack(part: str, here: Counter = here) -> float:
-            """How far a part is behind its share, in this stratum and overall."""
-            return share[part] * (here.total() + 1) - here[part] + share[part] * (total.total() + 1) - total[part]
+        def lack(part: str, counts: list[Counter] = counts) -> float:
+            """How far a part is behind its share, overall and in everything this person counts for."""
+            return sum(share[part] * (count.total() + 1) - count[part] for count in counts)
 
         # In a small dataset the last groups go to parts that would otherwise stay empty.
         put(members, max(empty if empty and left <= len(empty) else share, key=lambda p: (round(lack(p), 9), share[p])))
@@ -79,8 +86,8 @@ def divide(cases: list[Case], shares: tuple[float, float, float], seed: int = 0,
 
 def save_split(
     library: Library, series: list[Series], photos: list[Photo], parent: str | os.PathLike, shares: tuple[float, float, float] = (70, 15, 15),
-    seed: int = 0, keep: str | os.PathLike = "", pictures: bool = False, patients: str | os.PathLike = "", progress: Progress = nothing,
-    stop: Callable[[], bool] = never,
+    seed: int = 0, keep: str | os.PathLike = "", pictures: bool = False, patients: str | os.PathLike = "",
+    even: Sequence[str] = (), progress: Progress = nothing, stop: Callable[[], bool] = never,
 ) -> Result:  # fmt: skip
     check_target(library, parent, 0)
     earlier = read_table(keep, library.root, "part") if keep else None
@@ -88,6 +95,9 @@ def save_split(
     pictures = pictures or not any(s.get("Rows") for s in series)
     given = read_table(patients, library.root, "patient") if patients else {}
     cases = make_cases(library, [] if pictures else series, photos if pictures else [], given)
+    spread = [fact_to_spread(name, library) for name in even]
+    for case in cases:
+        case.about = tuple((fact.about(case.patient) or (UNKNOWN,))[0] for fact in spread)
 
     jobs: list[tuple[str, list]] = []
     for case in cases:
@@ -110,7 +120,11 @@ def save_split(
     tie(cases, [*equal, *tied])
     divide(cases, shares, seed, earlier)
     doubtful = doubtful_labels(looks, [c.label for c in cases], [c.group for c in cases])
-    notes = [*(remarks_on_people(library, cases)), *remarks(cases, equal, altered, len(doubtful), skipped)]
+    notes = [
+        *(remarks_on_people(library, cases)),
+        *(remarks_on_facts([f.title for f in spread], cases)),
+        *remarks(cases, equal, altered, len(doubtful), skipped),
+    ]
     progress(1, 1)
 
     result = Result(new_folder(parent, f"scantidy split {date.today()}"), saved=4, notes=notes)
@@ -127,7 +141,7 @@ def save_split(
         ([c.part, c.group, c.label, c.patient, c.item.name if isinstance(c.item, Series) else "", len(c.paths),
           " ".join(f.text for f in c.item.findings if f.level == "problem"), place(c.paths[0])] for c in ordered),
     )  # fmt: skip
-    write_csv(work / "patients.csv", *table_of_people(cases, place))
+    write_csv(work / "patients.csv", *table_of_people(cases, place, [f.title for f in spread]))
     files = ([c.part, c.group, c.label, n, place(p)] for c in ordered for n, p in enumerate(c.paths, 1))
     write_csv(work / "files.csv", ["part", "group", "label", "position", "file"], files)
     if equal or tied:
@@ -138,12 +152,24 @@ def save_split(
     if doubtful:
         rows = ([place(cases[i].paths[0]), cases[i].label, better, f"{doubt:.2f}"] for i, better, doubt in doubtful)
         write_csv(work / "labels to check.csv", ["file", "label", "looks more like", "doubt"], rows)
-    (work / "dataset card.md").write_text(card(library, cases, notes, seed, shares), encoding="utf-8")
+    (work / "dataset card.md").write_text(card(library, cases, notes, seed, shares, [f.title for f in spread]), encoding="utf-8")
     finish(work, result)
     return result
 
 
-def table_of_people(cases: list[Case], place: Callable[[str], str]) -> tuple[list[str], list[list]]:
+def fact_to_spread(name: str, library: Library) -> Fact:
+    fact = find_fact(name, library)
+    can = [f.title for f in library.facts if f.spreads]
+    if fact is None:
+        raise ValueError(
+            f"No table in the folder has “{name}”. {'There is: ' + ', '.join(can) if can else 'No table with patients was found'}."
+        )
+    if not fact.spreads:
+        raise ValueError(f"“{fact.title}” has {len(fact.groups()):,} different values. Only up to {MOST_GROUPS} can be spread evenly.")
+    return fact
+
+
+def table_of_people(cases: list[Case], place: Callable[[str], str], facts: list[str]) -> tuple[list[str], list[list]]:
     """One row per patient and one column per kind of image: what training on several kinds at once starts from."""
     names = Counter(name for name, _ in {(c.item.name, c.patient) for c in cases if isinstance(c.item, Series) and c.item.is_volume})
     often = {name for name, count in names.items() if count > max(1, 0.02 * len({c.patient for c in cases}))}
@@ -153,6 +179,7 @@ def table_of_people(cases: list[Case], place: Callable[[str], str]) -> tuple[lis
         named = isinstance(case.item, Series) and case.item.is_volume and case.item.name in often
         return case.item.name if named else case.kind  # type: ignore[union-attr]
 
+    about = {(case.group, case.patient): case.about for case in cases}
     people: dict[tuple[str, int, str], dict[str, list[str]]] = {}
     for case in cases:
         own = people.setdefault((case.part, case.group, case.patient), defaultdict(list))
@@ -160,8 +187,14 @@ def table_of_people(cases: list[Case], place: Callable[[str], str]) -> tuple[lis
         own[column(case)].append(path if len(case.paths) == 1 else os.path.dirname(path) or ".")
     columns = sorted({name for own in people.values() for name in own})
     order = sorted(people, key=lambda k: (PARTS.index(k[0]), k[2], k[1]))
-    return ["part", "group", "patient", *columns], [
-        [part, group, patient, *(" | ".join(dict.fromkeys(people[part, group, patient].get(c, []))) for c in columns)]
+    return ["part", "group", "patient", *facts, *columns], [
+        [
+            part,
+            group,
+            patient,
+            *about[group, patient],
+            *(" | ".join(dict.fromkeys(people[part, group, patient].get(c, []))) for c in columns),
+        ]
         for part, group, patient in order
     ]
 
