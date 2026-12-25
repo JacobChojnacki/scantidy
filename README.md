@@ -64,7 +64,13 @@ Measured on public collections with `benchmarks/measure.py`. Details, and where 
 
 | | |
 | --- | --- |
-@@TABLE@@
+| DICOM to NIfTI | 168 volumes identical to dcm2niix, 9 differ only in scale, none lies elsewhere |
+| Contour volumes | median difference of 0.07 % to the planning system, 46 structures |
+| Header | no trace left of a patient written into 1,078 real files |
+| Writing in images | 93 % of 1,770 names covered completely, 1 % missed |
+| Faces in head scans | 22 recognised before; afterwards none, 7 of them held back |
+| Altered copies | 1,993 of 2,000 found |
+| Speed | 82,000 images read in under a minute on two cores |
 
 **Look through the images before you share them.** No program finds every name and every face. Whether the result may be shared is for
 your ethics board or data protection officer to decide. clapeg is not a medical device and must not be used for diagnosis.
