@@ -290,6 +290,7 @@ def facts_of(series: Series) -> list[tuple[str, str]]:
         ("Field", number("MagneticFieldStrength", "{:g} T")),
         ("TR, TE", f"{s('RepetitionTime')} ms, {s('EchoTime')} ms" if s("EchoTime") else ""),
         ("Tube voltage", number("KVP", "{:g} kV")),
+        ("Kernel", s("ConvolutionKernel").replace("\\", " ")),
         ("Contrast agent", s("ContrastBolusAgent")),
         ("Image", f"{int(s('Columns')):,} x {int(s('Rows')):,} pixels" if s("Rows") else ""),
         ("Pixel size", spacing),

@@ -6,7 +6,8 @@ import argparse
 import sys
 
 from clapeg import __version__
-from clapeg.model import Library, Series, matches, plural
+from clapeg.model import Library, Photo, Series, matches, plural
+from clapeg.settings import SETTINGS, how_many, read_choice
 
 
 def parser() -> argparse.ArgumentParser:
@@ -25,6 +26,12 @@ def parser() -> argparse.ArgumentParser:
         if target:
             command.add_argument("to", help=target)
         command.add_argument("--find", default="", metavar="WORDS", help='only what contains these words, e.g. "mr brain 2024"')
+        words = ", ".join(s.word for s in SETTINGS)
+        command.add_argument(
+            "--with", dest="settings", action="append", default=[], metavar="SETTING=VALUE",
+            help=f"only scans made like this, e.g. --with voltage=120 --with kernel=B30. Settings: {words}",
+        )  # fmt: skip
+        command.add_argument("--whole-patients", action="store_true", help="with --with: everything of the patients who have such a scan")
         return command
 
     add("open", "Open the window with a folder")
@@ -32,6 +39,7 @@ def parser() -> argparse.ArgumentParser:
     table = add("table", "Save the metadata as a CSV table", "CSV file to write")
     kind = table.add_mutually_exclusive_group()
     kind.add_argument("--images", action="store_true", help="one row per image instead of one per series")
+    kind.add_argument("--patients", action="store_true", help="one row per patient, with all scanner settings that occur")
     kind.add_argument("--photos", action="store_true", help="photos instead of scans")
     kind.add_argument("--structures", action="store_true", help="what is marked in the segmentations, with volumes in ml")
     table.add_argument("--statistics", action="store_true", help="with --images: add min, max, mean and std of the pixels (slower)")
@@ -64,9 +72,8 @@ def show_progress(done: int, total: int) -> None:
 
 
 def summary(library: Library) -> str:
-    patients = len({s.patient for s in library.series if s.patient})
     parts = [plural(len(library.series), "series", "series"), plural(library.image_count, "image")]
-    parts += [plural(patients, "patient"), plural(len(library.photos), "photo")]
+    parts += [plural(library.patient_count, "patient"), plural(len(library.photos), "photo")]
     if library.unreadable:
         parts.append(plural(len(library.unreadable), "unreadable file"))
     return ", ".join(parts)
@@ -95,7 +102,6 @@ def command_line(options: argparse.Namespace) -> int:
     from clapeg.read.cache import Cache
     from clapeg.save.private import save_without_details
     from clapeg.save.sorted import save_sorted
-    from clapeg.save.tables import save_image_table, save_photo_table, save_series_table, save_structure_table
     from clapeg.save.volumes import save_volumes
     from clapeg.scan import scan
 
@@ -109,6 +115,9 @@ def command_line(options: argparse.Namespace) -> int:
     series = [s for s in library.series if matches(s.search_text(), options.find)]
     photos = [p for p in library.photos if matches(p.search_text(), options.find)]
     print(summary(library))
+    if options.settings:
+        series, photos = read_choice(options.settings, library.series, library, options.whole_patients).pick(series, library), []
+        print(f"Chosen: {plural(how_many(series, library), 'patient')}, {plural(len(series), 'series', 'series')}")
 
     if options.command == "check":
         found = [(label(s), f) for s in series for f in s.findings] + [(p.path, f) for p in photos for f in p.findings]
@@ -119,16 +128,7 @@ def command_line(options: argparse.Namespace) -> int:
         return int(any(f.level == "problem" for _, f in found) or bool(library.unreadable))
 
     if options.command == "table":
-        if options.photos:
-            save_photo_table(photos, options.to)
-        elif options.structures:
-            save_structure_table(series, options.to)
-        elif options.images or options.statistics:
-            save_image_table(series, options.to, options.statistics, show_progress)
-        else:
-            save_series_table(series, options.to)
-        print(f"Saved {options.to}")
-        return 0
+        return write_table(options, library, series, photos)
 
     if options.command == "split":
         from clapeg.learn.split import save_split
@@ -174,6 +174,23 @@ def command_line(options: argparse.Namespace) -> int:
     if result.link_table:
         print(f"Which code belongs to which patient (keep this private): {result.link_table}")
     return int(bool(result.failed))
+
+
+def write_table(options: argparse.Namespace, library: Library, series: list[Series], photos: list[Photo]) -> int:
+    from clapeg.save.tables import save_image_table, save_patient_table, save_photo_table, save_series_table, save_structure_table
+
+    if options.photos:
+        save_photo_table(photos, options.to)
+    elif options.patients:
+        save_patient_table(library, series, options.to)
+    elif options.structures:
+        save_structure_table(series, options.to)
+    elif options.images or options.statistics:
+        save_image_table(series, options.to, options.statistics, show_progress)
+    else:
+        save_series_table(series, options.to)
+    print(f"Saved {options.to}")
+    return 0
 
 
 if __name__ == "__main__":

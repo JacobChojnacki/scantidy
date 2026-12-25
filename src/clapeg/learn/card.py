@@ -2,15 +2,41 @@
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from datetime import date
 from functools import partial
+from pathlib import Path
 
 from clapeg import __version__
-from clapeg.learn.cases import PARTS, Case
+from clapeg.learn.cases import PARTS, Case, kinds_of
 from clapeg.learn.recognise import SAME
 from clapeg.model import Library, Photo, Series, plural
+
+
+def remarks_on_people(library: Library, cases: list[Case]) -> list[str]:
+    """Who has several IDs, and who has which kinds of images."""
+    found = []
+    double = Counter(library.person(i) for i in {c.item.patient.casefold(): c.item for c in cases if c.item.patient}.values())
+    if several := sum(n > 1 for n in double.values()):
+        tables = " and ".join(f"“{Path(t).as_posix()}”" for t in library.people_from)
+        found.append(
+            f"{plural(several, 'patient has', 'patients have')} more than one ID here. They were joined with the help of {tables}."
+        )
+    groups = in_groups(cases)
+    kinds = Counter(kinds_of(g) for g in groups)
+    for kind, count in kinds.most_common() if len(kinds) > 1 else ():
+        where = Counter(g[0].part for g in groups if kinds_of(g) == kind)
+        shown = ", ".join(f"{where[p]:,} in {p}" for p in PARTS if any(g[0].part == p for g in groups))
+        found.append(f"{kind.replace(', ', ' and ')}: {plural(count, 'patient')}, {shown}.")
+    return found
+
+
+def in_groups(cases: list[Case]) -> list[list[Case]]:
+    groups: dict[int, list[Case]] = defaultdict(list)
+    for case in cases:
+        groups[case.group].append(case)
+    return list(groups.values())
 
 
 def remarks(cases: list[Case], pairs: list[tuple[int, int]], altered: int, doubtful: int, skipped: bool) -> list[str]:
@@ -80,6 +106,10 @@ def how_many(fact: str, values: set[str], cases: list[Case]) -> int:
     return sum((c.facts.get(fact) or "Not stored") in values for c in cases)
 
 
+def with_kinds(kinds: str, cases: list[Case]) -> int:
+    return sum(kinds_of(g) == kinds for g in in_groups(cases))
+
+
 def with_label(label: str, cases: list[Case]) -> int:
     return sum(c.label == label for c in cases)
 
@@ -100,6 +130,9 @@ def card(library: Library, cases: list[Case], notes: list[str], seed: int, share
         ("Independent groups", lambda cs: len({c.group for c in cs})),
         ("Patient IDs", lambda cs: len({c.patient for c in cs if c.patient})),
     ]
+    kinds = sorted({kinds_of(g) for g in in_groups(cases)})
+    if len(kinds) > 1:
+        size += [(f"Groups with {k}", partial(with_kinds, k)) for k in kinds]
     size += [("Series or pictures", len), ("Image files", lambda cs: sum(len(c.paths) for c in cs))]
     lines += ["## Size", ""]
     table("", size)
@@ -130,7 +163,7 @@ def card(library: Library, cases: list[Case], notes: list[str], seed: int, share
     lines += [
         "## How it was divided", "",
         f"Shares {' / '.join(f'{100 * s / sum(shares):.0f}' for s in shares)}, seed {seed}. A group is everything tied together by patient ID, "
-        f"name and birth date, study, or equal look (similarity {SAME} or more). Groups are never cut. Label, manufacturer and sex are spread evenly.", "",
+        f"name and birth date, study, or equal look (similarity {SAME} or more). Groups are never cut. Label, kinds of images, manufacturer and sex are spread evenly.", "",
         "## To be answered by you", "",
         *(f"- {q}" for q in (
             "What is the data meant for, and what should it not be used for?", "Where does it come from, and who agreed to its use?",

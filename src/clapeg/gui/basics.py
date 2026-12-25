@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QPainter, QPen
-from PySide6.QtWidgets import QComboBox, QLabel, QLayout, QPushButton
+from PySide6.QtWidgets import QComboBox, QLabel, QLayout, QPushButton, QWidget
 
 
 def label(text: str = "", role: str = "", wrap: bool = True) -> QLabel:
@@ -15,16 +15,32 @@ def label(text: str = "", role: str = "", wrap: bool = True) -> QLabel:
     return made
 
 
+def paint_arrow(widget: QWidget, right: float) -> None:
+    painter = QPainter(widget)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QPen(widget.palette().text().color(), 1.5))
+    x, y = widget.width() - right, widget.height() / 2 - 2
+    painter.drawPolyline([QPointF(x, y), QPointF(x + 4, y + 4), QPointF(x + 8, y)])
+
+
 class DropDown(QComboBox):
     """A list to choose from, with an arrow that shows it is one."""
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(self.palette().text().color(), 1.5))
-        x, y = self.width() - 18.0, self.height() / 2 - 2
-        painter.drawPolyline([QPointF(x, y), QPointF(x + 4, y + 4), QPointF(x + 8, y)])
+        paint_arrow(self, 18)
+
+
+class MenuButton(QPushButton):
+    """A button that opens a menu, with the same arrow."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        self.setProperty("role", "filter")
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        paint_arrow(self, 18)
 
 
 def button(text: str, role: str = "", action=None) -> QPushButton:

@@ -35,7 +35,7 @@ from clapeg.model import Library, Photo, Series, human_size, plural
 from clapeg.save.files import Result, new_folder
 from clapeg.save.private import save_without_details
 from clapeg.save.sorted import save_sorted
-from clapeg.save.tables import held_back_table, save_photo_table, save_series_table, save_structure_table
+from clapeg.save.tables import held_back_table, save_patient_table, save_photo_table, save_series_table, save_structure_table
 from clapeg.save.volumes import save_volumes
 
 Scope = tuple[str, list[Series], list[Photo]]
@@ -66,11 +66,15 @@ KINDS = [
     ),
     Kind(
         "Split into training, validation and test",
-        "To test a model honestly. One patient, and equal images, always stay in one part.",
+        "To test a model honestly. One patient, with all kinds of images, and equal images always stay in one part.",
         "Save split",
         "Comparing",
     ),
-    Kind("Table", "To count. CSV files for Excel, R or Python: scans, marked structures and photos, with all problems.", "Save table"),
+    Kind(
+        "Table",
+        "To count. CSV files for Excel, R or Python: patients, scans, marked structures and photos, with all problems.",
+        "Save table",
+    ),
 ]
 
 
@@ -78,6 +82,7 @@ def save_table(library: Library, series: list[Series], photos: list[Photo], pare
     folder = new_folder(parent, f"clapeg table {date.today()}")
     folder.mkdir()
     tables: dict[str, tuple[Callable, list]] = {"series.csv": (save_series_table, series), "photos.csv": (save_photo_table, photos)}
+    tables["patients.csv"] = (lambda items, path: save_patient_table(library, items, path)), series
     tables["structures.csv"] = save_structure_table, [s for s in series if s.is_mask]
     used = {name: (save, items) for name, (save, items) in tables.items() if items}
     for name, (save, items) in used.items():

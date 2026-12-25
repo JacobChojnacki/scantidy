@@ -17,8 +17,8 @@ from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
-from clapeg.learn.card import card, remarks
-from clapeg.learn.cases import PARTS, Case, make_cases, tie
+from clapeg.learn.card import card, remarks, remarks_on_people
+from clapeg.learn.cases import PARTS, Case, kinds_of, make_cases, tie
 from clapeg.learn.labels import doubtful_labels
 from clapeg.learn.recognise import Look, find_equal, look
 from clapeg.model import Library, Photo, Series, plural
@@ -30,7 +30,7 @@ from clapeg.scan import Progress
 
 
 def divide(cases: list[Case], shares: tuple[float, float, float], seed: int = 0, earlier: dict[str, str] | None = None) -> None:
-    """Give each group a part. Labels, manufacturers and sexes are spread evenly; the same seed gives the same result.
+    """Give each group a part. Labels, kinds of images, manufacturers and sexes are spread evenly; the same seed gives the same.
 
     `earlier` maps files to the part they had before: they stay there, so a test set stays unseen when data is added.
     """
@@ -42,9 +42,10 @@ def divide(cases: list[Case], shares: tuple[float, float, float], seed: int = 0,
         raise ValueError(f"Only {plural(len(groups), 'independent group')} of patients found. At least {len(wanted)} are needed.")
     share = {p: s / sum(shares) for p, s in zip(PARTS, shares) if s > 0}
 
-    def stratum(members: list[Case]) -> tuple[str, str, str]:
-        c = members[0]
-        return c.label, c.facts.get("manufacturer", "").casefold(), c.facts.get("sex", "")
+    def stratum(members: list[Case]) -> tuple[str, ...]:
+        firsts = (next(filter(None, (c.facts.get(name, "") for c in members)), "") for name in ("manufacturer", "sex"))
+        has_mask = str(any(c.kind == "Segmentation" for c in members))
+        return next(filter(None, (c.label for c in members)), ""), kinds_of(members), has_mask, *firsts
 
     def order(members: list[Case]) -> str:
         return hashlib.sha256(f"{seed}:{min(c.key for c in members)}".encode()).hexdigest()
@@ -109,10 +110,10 @@ def save_split(
     tie(cases, [*equal, *tied])
     divide(cases, shares, seed, earlier)
     doubtful = doubtful_labels(looks, [c.label for c in cases], [c.group for c in cases])
-    notes = remarks(cases, equal, altered, len(doubtful), skipped)
+    notes = [*(remarks_on_people(library, cases)), *remarks(cases, equal, altered, len(doubtful), skipped)]
     progress(1, 1)
 
-    result = Result(new_folder(parent, f"clapeg split {date.today()}"), saved=3, notes=notes)
+    result = Result(new_folder(parent, f"clapeg split {date.today()}"), saved=4, notes=notes)
     result.counts = {p: (len({c.group for c in cases if c.part == p}), sum(c.part == p for c in cases)) for p in PARTS}
     work = result.folder.with_name(result.folder.name + " (incomplete)")
     work.mkdir()
@@ -126,6 +127,7 @@ def save_split(
         ([c.part, c.group, c.label, c.patient, c.item.name if isinstance(c.item, Series) else "", len(c.paths),
           " ".join(f.text for f in c.item.findings if f.level == "problem"), place(c.paths[0])] for c in ordered),
     )  # fmt: skip
+    write_csv(work / "patients.csv", *table_of_people(cases, place))
     files = ([c.part, c.group, c.label, n, place(p)] for c in ordered for n, p in enumerate(c.paths, 1))
     write_csv(work / "files.csv", ["part", "group", "label", "position", "file"], files)
     if equal or tied:
@@ -139,6 +141,29 @@ def save_split(
     (work / "dataset card.md").write_text(card(library, cases, notes, seed, shares), encoding="utf-8")
     finish(work, result)
     return result
+
+
+def table_of_people(cases: list[Case], place: Callable[[str], str]) -> tuple[list[str], list[list]]:
+    """One row per patient and one column per kind of image: what training on several kinds at once starts from."""
+    names = Counter(name for name, _ in {(c.item.name, c.patient) for c in cases if isinstance(c.item, Series) and c.item.is_volume})
+    often = {name for name, count in names.items() if count > max(1, 0.02 * len({c.patient for c in cases}))}
+
+    def column(case: Case) -> str:
+        """Files like flair.nii.gz carry the name of the sequence; other series are sorted by kind."""
+        named = isinstance(case.item, Series) and case.item.is_volume and case.item.name in often
+        return case.item.name if named else case.kind  # type: ignore[union-attr]
+
+    people: dict[tuple[str, int, str], dict[str, list[str]]] = {}
+    for case in cases:
+        own = people.setdefault((case.part, case.group, case.patient), defaultdict(list))
+        path = place(case.paths[0])
+        own[column(case)].append(path if len(case.paths) == 1 else os.path.dirname(path) or ".")
+    columns = sorted({name for own in people.values() for name in own})
+    order = sorted(people, key=lambda k: (PARTS.index(k[0]), k[2], k[1]))
+    return ["part", "group", "patient", *columns], [
+        [part, group, patient, *(" | ".join(dict.fromkeys(people[part, group, patient].get(c, []))) for c in columns)]
+        for part, group, patient in order
+    ]
 
 
 def read_table(path: str | os.PathLike, root: str, column: str) -> dict[str, str]:

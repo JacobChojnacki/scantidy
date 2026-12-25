@@ -22,6 +22,7 @@ from clapeg.model import Image, Library, Photo, Record
 from clapeg.read.cache import Cache
 from clapeg.read.files import read_file
 from clapeg.read.links import link_masks
+from clapeg.read.people import link_people
 from clapeg.read.series import group
 
 Progress = Callable[[int, int], None]
@@ -80,6 +81,7 @@ def scan(
     link_masks(library.series)
     library.photos.sort(key=lambda p: (p.taken or p.file_date, p.path))
     library.unreadable.sort()
+    link_people(library, files)
     check_library(library)
     library.seconds = time.perf_counter() - started
     return library

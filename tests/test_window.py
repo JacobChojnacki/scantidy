@@ -81,7 +81,7 @@ def test_search_type_and_problem_filter(opened):
     wait(lambda: len(found.photos.rows.rows) == 1)
 
 
-@pytest.mark.parametrize("kind, saved", [(SORTED, 10), (PRIVATE, 10), (TABLE, 2)])
+@pytest.mark.parametrize("kind, saved", [(SORTED, 10), (PRIVATE, 10), (TABLE, 3)])
 def test_saving(opened, tmp_path, kind, saved):
     out = tmp_path / "out"
     out.mkdir()
@@ -245,3 +245,32 @@ def test_ruler_uses_round_numbers():
     from clapeg.gui.picture import ruler_length
 
     assert [ruler_length(v) for v in (73, 0.31, 1000, 2.5)] == [50, 0.2, 1000, 2]
+
+
+def test_patients_are_found_by_scanner_settings(opened, make_scan):
+    for i, (voltage, kernel) in enumerate([("120", "B30f"), ("120", "B70f"), ("100", "B30f")]):
+        make_scan(f"more/{i}", series=f"7.{i}", StudyInstanceUID=f"7.{i}", PatientID=f"Q{i // 2}", KVP=voltage, ConvolutionKernel=kernel)
+    opened.open_folder(str(make_scan.folder))
+    wait(lambda: opened.pages.currentWidget() is opened.found and len(opened.found.library.series) == 5)
+    row, found = opened.found.settings, opened.found
+    settings = {s.word: s for s in row.names}
+
+    def tick(word, value):
+        button = row.buttons[settings[word]]
+        button.menu().aboutToShow.emit()
+        next(a for a in button.menu().actions() if a.text().startswith(value)).trigger()
+
+    tick("kernel", "B30f")
+    assert len(found.scans.rows.rows) == 2 and row.counted.text() == "2 patients, 2 series"
+    tick("voltage", "100")
+    assert [s.patient for s in found.scans.rows.rows] == ["Q1"] and "100 kV" in row.buttons[settings["voltage"]].text()
+    tick("voltage", "120")
+    assert len(found.scans.rows.rows) == 2
+    tick("voltage", "100")
+    row.whole.setChecked(True)
+    assert len(found.scans.rows.rows) == 2 and {s.patient for s in found.scans.rows.rows} == {"Q0"}
+    assert "What the list shows" in found.scopes()[1][0]
+    row.clear.click()
+    assert len(found.scans.rows.rows) == 5 and not row.below.isVisible()
+    found.search.setText("120kv b70")
+    wait(lambda: len(found.scans.rows.rows) == 1)

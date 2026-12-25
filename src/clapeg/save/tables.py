@@ -11,10 +11,11 @@ from pathlib import Path
 
 from clapeg.config import KEYS, STATISTICS
 from clapeg.geometry import missing_slices
-from clapeg.model import Photo, Series
+from clapeg.model import Library, Photo, Series
 from clapeg.read.labels import structures_of
 from clapeg.save.files import Result, nothing
 from clapeg.scan import Progress
+from clapeg.settings import SETTINGS
 
 
 def cell(value: object) -> object:
@@ -50,6 +51,27 @@ def save_series_table(series: Iterable[Series], path: str | os.PathLike) -> None
             for s in series
         ),
     )  # fmt: skip
+
+
+def save_patient_table(library: Library, series: Iterable[Series], path: str | os.PathLike) -> None:
+    """One row per patient: what there is, and every scanner setting that occurs."""
+    people: dict[str, list[Series]] = {}
+    for s in series:
+        people.setdefault(library.person(s), []).append(s)
+
+    def all_of(values: Iterable[str]) -> str:
+        return "; ".join(sorted({v for v in values if v}))
+
+    rows = (
+        [
+            name, all_of(s.patient for s in own if s.patient != name), all_of(s.get("PatientSex") for s in own), all_of(s.kind for s in own),
+            all_of(s.date for s in own), len(own), sum(len(s.images) for s in own), *(all_of(map(setting.of, own)) for setting in SETTINGS),
+            sum(f.level == "problem" for s in own for f in s.findings),
+        ]
+        for name, own in sorted(people.items())
+    )  # fmt: skip
+    header = ["patient", "other IDs", "sex", "kinds", "study dates", "series", "images", *(s.title.lower() for s in SETTINGS), "problems"]
+    write_csv(path, header, rows)
 
 
 def save_structure_table(series: Iterable[Series], path: str | os.PathLike) -> None:

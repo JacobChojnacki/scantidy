@@ -59,7 +59,7 @@ def read_dicom(path: str, declared: bool = True) -> Record:
 def read_frames(path: str, values: dict[str, str]) -> list[float]:
     """Slice positions of an enhanced multi-frame file, in mm along the scan axis, one per frame.
 
-    The geometry of these files is stored per frame, not in the main header. What all frames share is
+    The geometry and the settings of these files are stored per frame, not in the main header. What all frames share is
     added to `values`, so that the rest of the program finds it in the usual place.
     """
 
@@ -71,7 +71,12 @@ def read_frames(path: str, values: dict[str, str]) -> list[float]:
 
         frames = list(dataset.get(groups[1]) or [])
         directions = {in_groups(f, shared, "PlaneOrientationSequence", "ImageOrientationPatient") for f in frames}
-        for group, keyword in (("PixelMeasuresSequence", "PixelSpacing"), ("PixelMeasuresSequence", "SliceThickness")):
+        for group, keyword in (
+            ("PixelMeasuresSequence", "PixelSpacing"),
+            ("PixelMeasuresSequence", "SliceThickness"),
+            ("CTXRayDetailsSequence", "KVP"),
+            ("CTReconstructionSequence", "ConvolutionKernel"),
+        ):
             if frames and (value := in_groups(frames[0], shared, group, keyword)):
                 values.setdefault(keyword, value)
         normal = direction(next(iter(directions))) if len(directions) == 1 else None

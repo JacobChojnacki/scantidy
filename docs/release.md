@@ -11,6 +11,8 @@ The apps are not signed, so macOS and Windows warn when they are opened for the 
 - Segmentations (DICOM SEG, radiotherapy contours, label volumes), drawn on their scan and measured in ml
 - Microscope slides (SVS, tiled TIFF), NRRD and MetaImage
 - NIfTI volumes with segmentations on the same grid
+- Find patients by manufacturer, scanner, tube voltage, kernel, field strength or slice thickness
+- A split that keeps all kinds of images of a patient together, also when scans and slides use different numbers
 - A new window: problems on the left, a large view with zoom, a ruler and CT windows
 
 How well it works, and where it fails: `docs/results.md`. Look through the images before you share them. clapeg is not a medical device.

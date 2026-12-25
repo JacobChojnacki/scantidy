@@ -36,6 +36,12 @@ uv brings the right Python and everything else. Apps for Mac (Apple silicon) and
 
 One click on the left shows only the scans with that problem.
 
+**Patients scanned in a certain way.** The buttons above the list choose by manufacturer, scanner, tube voltage, kernel, field strength
+and slice thickness. “SIEMENS” and “Siemens Healthineers” are one manufacturer, 2.89 T and 3.0 are one field strength. *Everything of
+these patients* adds their other scans, slides and segmentations. What the list shows can then be saved or split.
+
+Problems it knows:
+
 - **Slices**: missing, uneven, repeated, damaged, cut off
 - **Patients**: the same images under two patients, one patient with two IDs, one ID for two patients
 - **Segmentations**: without their scan, outside it, on another grid, empty, or with a label that hardly any other case has
@@ -54,9 +60,14 @@ tissue stays bit for bit. Whatever cannot be cleaned reliably is held back, with
 **Volumes for research.** Each scan as one NIfTI file, its segmentations on the same grid with a `labels` JSON, one table of all
 volumes and one of all structures. Scans with missing or uneven slices are refused, because a NIfTI file would hide the gap.
 
-**Split.** One patient, one study and the same image, also turned, mirrored, cropped or saved again, always stay in one part. With a list of
-labels that do not fit their image, and a dataset card. Patients on JPEG files are read from names like `sub-01`, or from
-`--patients who.csv` (columns `file` and `patient`). `--keep files.csv` leaves everyone where they were when data is added.
+**Split.** One patient, one study and the same image, also turned, mirrored, cropped or saved again, always stay in one part. Patients
+who have several kinds of images, such as MR and slides, are spread evenly over the parts. `patients.csv` has one row per patient and one
+column per kind of image, `labels to check.csv` lists labels that do not fit their image, and a dataset card says what the data holds.
+
+When scans and slides come from two archives, one person often has two numbers. If a CSV table in the folder has both numbers in one
+row, they are joined without asking for anything, and the result names the table. A table that leaves doubt joins nobody. Patients on
+JPEG files are read from names like `sub-01`, or from `--patients who.csv` (columns `file` and `patient`). `--keep files.csv` leaves
+everyone where they were when data is added.
 
 ## How well it works
 
@@ -79,7 +90,7 @@ your ethics board or data protection officer to decide. clapeg is not a medical 
 
 ```
 clapeg check   FOLDER                 list all problems; exit code 1 if there are any
-clapeg table   FOLDER OUT.csv         one row per series (--structures, --images, --photos, --statistics)
+clapeg table   FOLDER OUT.csv         one row per series (--patients, --structures, --images, --photos, --statistics)
 clapeg copy    FOLDER TO              sorted copy
 clapeg share   FOLDER TO              copy without patient details (--research, --keep-faces)
 clapeg volumes FOLDER TO              NIfTI volumes with segmentations (--keep-faces)
@@ -87,7 +98,13 @@ clapeg split   FOLDER TO              leak-free split (--shares 70 15 15, --seed
 clapeg forget  FOLDER                 delete what clapeg remembers about a folder
 ```
 
-`--find "mr brain"` limits all but the last two.
+Every command except `forget` can be limited: `--find "mr brain"` by words, `--with voltage=120 --with kernel=B30` by how the scan was made
+(`manufacturer`, `scanner`, `voltage`, `kernel`, `field`, `thickness`). `--whole-patients` adds everything else of the patients found.
+
+```
+clapeg table FOLDER patients.csv --patients --with manufacturer=siemens --with voltage=120
+clapeg split FOLDER TO --with kernel=B30 --whole-patients
+```
 
 ## In Python
 

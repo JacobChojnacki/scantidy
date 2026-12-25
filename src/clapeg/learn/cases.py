@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -17,6 +17,10 @@ PART_WORDS = {
     "train": "train", "training": "train", "val": "validation", "valid": "validation", "validation": "validation",
     "dev": "validation", "test": "test", "testing": "test", "holdout": "test",
 }  # fmt: skip
+KIND_FOLDERS = set(
+    "mr mri ct pet pt us ultrasound xray x-ray cr dx mg slide slides wsi pathology histology histopathology radiology imaging "
+    "scans images photos masks labels segmentations dicom nifti t1 t1w t1c t1ce t1gd t2 t2w flair dwi adc anat func seg".split()
+)
 
 
 @dataclass(slots=True)
@@ -37,6 +41,13 @@ class Case:
     def key(self) -> str:
         """Place inside the dataset. The same on every computer, so the same seed gives the same split everywhere."""
         return "/".join((*self.folders, os.path.basename(self.paths[0])))
+
+    @property
+    def kind(self) -> str:
+        """CT, MR, Slide, Photo. Segmentations are no kind of their own: they belong to their scan."""
+        if isinstance(self.item, Photo):
+            return "Photo"
+        return "Segmentation" if self.item.is_mask else self.item.kind
 
     @property
     def paths(self) -> list[str]:
@@ -64,17 +75,16 @@ def make_cases(library: Library, series: list[Series], photos: list[Photo], pati
             links.append(("series", s.scan.uid))  # a segmentation goes where its scan goes
         if s.get("StudyInstanceUID"):
             links.append(("study", s.get("StudyInstanceUID")))
-        patient = patients.get(s.first.path) or s.patient
-        if patient:
-            links.append(("patient", patient.casefold()))
+        patient = patients.get(s.first.path) or library.person(s)
+        links += [("patient", p.casefold()) for p in dict.fromkeys((patient, s.patient)) if p]
         name = re.sub(r"[\W_]+", " ", s.get("PatientName")).casefold().strip()
         if name and s.get("PatientBirthDate") and s.get("PatientIdentityRemoved").upper() != "YES":
             links.append(("person", name, s.get("PatientBirthDate")))
         cases.append(Case(s, patient, folders_of(library.root, s.first.path), facts, links))
     for p in photos:
         facts = {"image size": f"{p.width} x {p.height}", "format": p.format, "camera": p.camera}
-        patient = patients.get(p.path) or p.patient
-        links = [("patient", patient.casefold())] if patient else []
+        patient = patients.get(p.path) or library.person(p)
+        links = [("patient", i.casefold()) for i in dict.fromkeys((patient, p.patient)) if i]
         cases.append(Case(p, patient, folders_of(library.root, p.path), facts, links))
     find_labels(cases)
     return cases
@@ -107,9 +117,24 @@ def find_labels(cases: list[Case]) -> None:
         if len(counts) == 1 and "" not in counts:
             continue
         if 2 <= len(counts) <= 20 and "" not in counts and min(counts.values()) >= 5:
+            if name_kinds(cases, [f[depth].casefold() for f in rest]):
+                return
             for case, folders in zip(cases, rest):
                 case.label = folders[depth].casefold()
         return
+
+
+def name_kinds(cases: list[Case], folders: list[str]) -> bool:
+    """Do the folders say how an image was made (mri/, slides/) and not what the patient has?"""
+    if set(folders) <= KIND_FOLDERS:
+        return True
+    kinds, people = defaultdict(set), defaultdict(set)
+    for case, folder in zip(cases, folders):
+        kinds[folder].add(case.kind)
+        if case.patient:
+            people[case.patient.casefold()].add(folder)
+    one_each = all(len(k - {"Segmentation"}) <= 1 for k in kinds.values()) and len({frozenset(k) for k in kinds.values()}) > 1
+    return one_each and any(len(f) > 1 for f in people.values())
 
 
 def tie(cases: list[Case], pairs: list[tuple[int, int]]) -> int:
@@ -132,3 +157,8 @@ def tie(cases: list[Case], pairs: list[tuple[int, int]]) -> int:
     for i, case in enumerate(cases):
         case.group = numbers.setdefault(top(i), len(numbers))
     return len(numbers)
+
+
+def kinds_of(cases: list[Case]) -> str:
+    """What there is of one person: "MR, Slide"."""
+    return ", ".join(sorted({c.kind for c in cases} - {"Segmentation"})) or "Segmentation"

@@ -167,6 +167,16 @@ class Library:
     seconds: float = 0.0
     reused: int = 0
     stopped: bool = False
+    people: dict[str, str] = field(default_factory=dict)  # patient ID in small letters -> the ID used for this person everywhere
+    people_from: list[str] = field(default_factory=list)  # the tables in the folder that said so
+
+    def person(self, item: Series | Photo) -> str:
+        """The patient. One name for everyone who has several IDs, as when scans and slides come from two archives."""
+        return self.people.get(item.patient.casefold(), item.patient)
+
+    @property
+    def patient_count(self) -> int:
+        return len({self.person(s) for s in self.series} - {""})
 
     @property
     def image_count(self) -> int:

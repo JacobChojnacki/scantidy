@@ -31,11 +31,13 @@ from clapeg.gui.basics import button, empty, label
 from clapeg.gui.details import Details
 from clapeg.gui.lists import PhotoList, SeriesTable
 from clapeg.gui.save import SaveDialog, Scope
+from clapeg.gui.settings import SettingsRow
 from clapeg.gui.sidebar import PHOTOS, UNREADABLE, Filter, Sidebar
 from clapeg.gui.work import Work
-from clapeg.model import Library, Photo, matches, plural
+from clapeg.model import Library, Photo, Series, matches, plural
 from clapeg.read.cache import Cache
 from clapeg.scan import scan
+from clapeg.settings import SETTINGS
 
 
 class Start(QWidget):
@@ -182,6 +184,8 @@ class Found(QWidget):
         self.wait.timeout.connect(self.update_list)
         self.search.textChanged.connect(self.wait.start)
 
+        self.settings = SettingsRow()
+        self.settings.changed.connect(self.update_list)
         self.details = Details()
         self.details.enlarged.connect(self.enlarge)
         self.scans, self.photos = SeriesTable(), PhotoList()
@@ -200,6 +204,7 @@ class Found(QWidget):
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(8)
         column.addWidget(self.search)
+        column.addWidget(self.settings)
         column.addWidget(self.lists, 1)
         self.middle = middle
         self.split = QSplitter()
@@ -225,8 +230,8 @@ class Found(QWidget):
 
     def show_library(self, library: Library) -> None:
         self.library = library
-        self.texts = {id(s): s.search_text() for s in library.series} | {id(p): p.search_text() for p in library.photos}
-        patients = len({s.patient for s in library.series if s.patient})
+        self.texts = {id(s): text_of(s, library) for s in library.series} | {id(p): p.search_text() for p in library.photos}
+        patients = library.patient_count
         parts = []
         if library.series:
             parts.append(plural(library.image_count, "image") + (f" of {plural(patients, 'patient')}" if patients else ""))
@@ -242,6 +247,7 @@ class Found(QWidget):
         self.search.blockSignals(True)
         self.search.clear()
         self.search.blockSignals(False)
+        self.settings.show_library(library)
         self.sidebar.show_library(library)
         self.sidebar.setVisible(bool(library.series or library.photos or library.unreadable))
         first = self.sidebar.currentItem()
@@ -265,12 +271,18 @@ class Found(QWidget):
     def update_list(self) -> None:
         if self.filter and self.filter.of == UNREADABLE:
             self.search.setEnabled(False)
+            self.settings.hide()
             self.lists.setCurrentWidget(self.unreadable)
             self.details.show_nothing("")
             return
         self.search.setEnabled(True)
         query, view = self.search.text(), self.view
+        scans = view is self.scans
         rows = [i for i in self.items() if (not self.filter or self.filter.keeps(i)) and matches(self.texts[id(i)], query)]
+        if scans:
+            rows = self.settings.pick(rows)
+            self.settings.count(rows, searched=bool(query.strip()))
+        self.settings.setVisible(scans)
         view.rows.show(rows)
         if isinstance(view, SeriesTable) and view.horizontalHeader().sortIndicatorSection() >= 0:
             view.rows.sort(view.horizontalHeader().sortIndicatorSection(), view.horizontalHeader().sortIndicatorOrder())
@@ -279,7 +291,7 @@ class Found(QWidget):
             view.setCurrentIndex(view.rows.index(0, 0))
             return
         self.empty.setText(
-            "Nothing matches. Use fewer words, or clear the search."
+            "Nothing matches. Use fewer words, or clear the search and the choices above."
             if self.items()
             else "There are no scans or photos in this folder.\nChoose another one with “Other folder”."
         )
@@ -327,6 +339,12 @@ class Found(QWidget):
             dialog = SaveDialog(self.library, self.scopes(), self, pictures=self.view is self.photos)
             dialog.look_at.connect(self.look_at)
             dialog.exec()
+
+
+def text_of(series: Series, library: Library) -> str:
+    """What the search looks through. "120kv b30" and the other ID of the patient are found as well."""
+    settings = [value for s in SETTINGS if (value := s.of(series))]
+    return " ".join([series.search_text(), library.person(series), *settings, *(v.replace(" ", "") for v in settings)]).casefold()
 
 
 class Window(QMainWindow):
