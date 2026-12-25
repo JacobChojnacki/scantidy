@@ -18,14 +18,16 @@ from collections.abc import Callable, Sequence
 from datetime import date
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 from scantidy.fields import MOST_GROUPS, UNKNOWN, Fact, find_fact
 from scantidy.learn.card import card, remarks, remarks_on_facts, remarks_on_people, rounds
 from scantidy.learn.cases import PARTS, Case, fold, in_turn, kinds_of, make_cases, tie
 from scantidy.learn.labels import doubtful_labels
-from scantidy.learn.recognise import find_equal, look_at
+from scantidy.learn.recognise import Look, find_equal, look_at
 from scantidy.model import Library, Photo, Series, plural
 from scantidy.read.links import case_name
+from scantidy.recipe import save_recipe
 from scantidy.save.files import Result, check_target, finish, never, new_folder, nothing
 from scantidy.save.tables import write_csv
 from scantidy.scan import Progress
@@ -89,7 +91,7 @@ def divide(cases: list[Case], shares: dict[str, float], seed: int = 0, earlier: 
 def save_split(
     library: Library, series: list[Series], photos: list[Photo], parent: str | os.PathLike, shares: tuple[float, float, float] = (70, 15, 15),
     seed: int = 0, keep: str | os.PathLike = "", pictures: bool = False, patients: str | os.PathLike = "",
-    even: Sequence[str] = (), folds: int = 0, progress: Progress = nothing, stop: Callable[[], bool] = never,
+    even: Sequence[str] = (), folds: int = 0, recipe: dict[str, Any] | None = None, progress: Progress = nothing, stop: Callable[[], bool] = never,
 ) -> Result:  # fmt: skip
     check_target(library, parent, 0)
     if folds and not 2 <= folds <= 20:
@@ -99,20 +101,11 @@ def save_split(
     # Scans and photos never belong to one dataset: photos count only if asked for, or if there is nothing else.
     pictures = pictures or not any(s.get("Rows") for s in series)
     given = read_table(patients, library.root, "patient") if patients else {}
-    cases = make_cases(library, [] if pictures else series, photos if pictures else [], given)
     spread = [fact_to_spread(name, library) for name in even]
-    for case in cases:
-        case.about = tuple((fact.about(case.patient) or (UNKNOWN,))[0] for fact in spread)
-
-    looks = look_at(cases, stop, progress)
-    if stop():
-        raise ValueError("Stopped. Nothing was saved.")
-    equal, tied, skipped = find_equal(looks, stop, lambda done, total: progress(len(cases) + done, 2 * len(cases)))
-    if stop():
-        raise ValueError("Stopped. Nothing was saved.")
+    cases, looks, equal, tied, skipped = arrange(
+        library, [] if pictures else series, photos if pictures else [], sizes, seed, earlier, given, spread, progress, stop
+    )
     altered = len(set(tied) - set(equal))
-    tie(cases, [*equal, *tied])
-    divide(cases, sizes, seed, earlier)
     doubtful = doubtful_labels(looks, [c.label for c in cases], [c.group for c in cases])
     place = partial(place_in, library.root)
     nnunet, about_nnunet = nnunet_rounds(cases, place) if folds else ([], [])
@@ -146,11 +139,34 @@ def save_split(
     if doubtful:
         rows = ([place(cases[i].paths[0]), cases[i].label, better, f"{doubt:.2f}"] for i, better, doubt in doubtful)
         write_csv(work / "labels to check.csv", ["file", "label", "looks more like", "doubt"], rows)
+    if recipe is not None:
+        how = {"folds": folds} if folds else {"shares": list(shares)}
+        save_recipe(recipe | {"split": how | {"seed": seed, "even": [f.title for f in spread]}}, work / "recipe.json")
+        result.saved += 1
     if nnunet:
         (work / "splits_final.json").write_text(json.dumps(nnunet, indent=4), encoding="utf-8")
     (work / "dataset card.md").write_text(card(library, cases, notes, seed, shares, [f.title for f in spread], folds), encoding="utf-8")
     finish(work, result)
     return result
+
+
+def arrange(
+    library: Library, series: list[Series], photos: list[Photo], sizes: dict[str, float], seed: int, earlier: dict[str, str] | None,
+    given: dict[str, str], spread: list[Fact], progress: Progress, stop: Callable[[], bool],
+) -> tuple[list[Case], list[Look | None], list[tuple[int, int]], list[tuple[int, int]], bool]:  # fmt: skip
+    """Tie together what belongs to one person or shows the same image, and give every group a part."""
+    cases = make_cases(library, series, photos, given)
+    for case in cases:
+        case.about = tuple((fact.about(case.patient) or (UNKNOWN,))[0] for fact in spread)
+    looks = look_at(cases, stop, progress)
+    if stop():
+        raise ValueError("Stopped. Nothing was saved.")
+    equal, tied, skipped = find_equal(looks, stop, lambda done, total: progress(len(cases) + done, 2 * len(cases)))
+    if stop():
+        raise ValueError("Stopped. Nothing was saved.")
+    tie(cases, [*equal, *tied])
+    divide(cases, sizes, seed, earlier)
+    return cases, looks, equal, tied, skipped
 
 
 def place_in(root: str, path: str) -> str:

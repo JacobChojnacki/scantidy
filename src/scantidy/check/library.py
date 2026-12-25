@@ -23,11 +23,25 @@ BRIEF = {
     "no-patient": "No patient ID", "gap": "Slices missing", "damaged": "Damaged files", "copies": "Repeated files", "location": "Place is stored",
     "no-scan": "Mask without its scan", "off-scan": "Mask outside the scan",
     "empty": "Empty mask", "empty-part": "Some structures empty", "odd-label": "Unusual label", "no-hu": "No Hounsfield scale",
+    "swapped": "Names may be swapped", "unlike": "Unlike the others",
 }  # fmt: skip
 
 
 def brief(finding: Finding) -> str:
     return BRIEF.get(finding.code) or finding.text.split(". ")[0].split(" in ")[0].rstrip(".")
+
+
+def verdict(library: Library) -> str:
+    """One sentence after opening: was anything found?"""
+    items = library.items
+    if not items and not library.unreadable:
+        return ""
+    problems = sum(any(f.level == PROBLEM for f in i.findings) for i in items) + len(library.unreadable)
+    remarks = sum(bool(i.findings) and all(f.level != PROBLEM for f in i.findings) for i in items)
+    if not problems and not remarks:
+        return "Checked: slices, patients, masks and copies. No problems found."
+    parts = [text for n, text in ((problems, f"{problems:,} with a problem"), (remarks, f"{remarks:,} with a remark")) if n]
+    return f"Checked: {' and '.join(parts)}. One click on the left shows them."
 
 
 def check_library(library: Library) -> None:

@@ -25,20 +25,24 @@ from PySide6.QtWidgets import (
     QWidget,
 )  # fmt: skip
 
+from scantidy.check.library import verdict
 from scantidy.drives import removable_drives
 from scantidy.gui import theme
 from scantidy.gui.basics import button, empty, label
 from scantidy.gui.compare import CompareDialog
 from scantidy.gui.details import Details
-from scantidy.gui.lists import PhotoList, SeriesTable
-from scantidy.gui.save import SaveDialog, Scope
+from scantidy.gui.lists import PeopleTable, PhotoList, SeriesTable
+from scantidy.gui.save import COPIES, TRAINING, SaveDialog, Scope
 from scantidy.gui.settings import SettingsRow
 from scantidy.gui.sidebar import PHOTOS, UNREADABLE, Filter, Sidebar
 from scantidy.gui.work import Work
-from scantidy.model import Library, Photo, Series, matches, plural
+from scantidy.learn.odd import can_look, check_images
+from scantidy.model import Finding, Library, Photo, Series, matches, plural
+from scantidy.people import is_dataset
 from scantidy.read.cache import Cache
+from scantidy.recipe import write_recipe
 from scantidy.scan import scan
-from scantidy.settings import SETTINGS
+from scantidy.settings import SETTINGS, Choice
 
 
 class Start(QWidget):
@@ -177,7 +181,15 @@ class Found(QWidget):
         self.back = button("Other folder")
         self.other = button("Compare", action=self.compare)
         self.other.setToolTip("Find patients and images that are also in another folder, for example in the test set")
-        self.save = button("Save a copy", "main", self.open_save)
+        self.save = button("Save a copy", "main", lambda: self.open_save(COPIES))
+        self.train = button("Prepare for training", action=lambda: self.open_save(TRAINING))
+        self.train.setToolTip("Split into training and test, volumes, or a folder for nnU-Net")
+        self.verdict = label("", "quiet", wrap=False)
+        self.closer = button("Look at the images too", "link", self.look_closer)
+        self.closer.setToolTip(
+            "Finds sequences with swapped names, and images that are cut off, turned or damaged. Takes about a second for 100 scans."
+        )
+        self.looking: Work | None = None
         self.sidebar = Sidebar()
         self.sidebar.chosen.connect(self.show_filter)
         self.search = QLineEdit()
@@ -190,22 +202,33 @@ class Found(QWidget):
         self.settings.changed.connect(self.update_list)
         self.details = Details()
         self.details.enlarged.connect(self.enlarge)
-        self.scans, self.photos = SeriesTable(), PhotoList()
-        for view in (self.scans, self.photos):
+        self.settings.said.connect(self.search.setText)
+        self.scans, self.people, self.photos = SeriesTable(), PeopleTable(), PhotoList()
+        self.by_people = False
+        self.tabs = [button("Patients", "tab", lambda: self.show_people(True)), button("Scans", "tab", lambda: self.show_people(False))]
+        for tab in self.tabs:
+            tab.setCheckable(True)
+        self.people.selectionModel().currentChanged.connect(self.show_details)
+        for view in (self.scans, self.people, self.photos):
             view.selectionModel().selectionChanged.connect(self.show_details)
             view.activated.connect(lambda *_: self.details.enlarge.setChecked(True))
         self.empty = label("", "quiet")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.unreadable = QTextEdit(readOnly=True)
         self.lists = QStackedWidget()
-        for page in (self.scans, self.photos, self.empty, self.unreadable):
+        for page in (self.scans, self.people, self.photos, self.empty, self.unreadable):
             self.lists.addWidget(page)
 
         middle = QWidget()
         column = QVBoxLayout(middle)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(8)
-        column.addWidget(self.search)
+        first = QHBoxLayout()
+        first.setSpacing(0)
+        for tab in self.tabs:
+            first.addWidget(tab)
+        first.addWidget(self.search, 1)
+        column.addLayout(first)
         column.addWidget(self.settings)
         column.addWidget(self.lists, 1)
         self.middle = middle
@@ -218,21 +241,35 @@ class Found(QWidget):
         self.split.setSizes([236, 770, 404])
 
         top = QHBoxLayout()
-        top.addWidget(self.summary)
+        self.verdict.setMinimumHeight(self.closer.sizeHint().height())  # nothing moves when the link goes
+        said = QVBoxLayout()
+        said.setSpacing(0)
+        second = QHBoxLayout()
+        second.setSpacing(12)
+        second.addWidget(self.verdict)
+        second.addWidget(self.closer)
+        second.addStretch()
+        said.addWidget(self.summary)
+        said.addLayout(second)
+        top.addLayout(said)
         top.addStretch()
         top.addWidget(self.back)
         top.addWidget(self.other)
+        top.addWidget(self.train)
         top.addWidget(self.save)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 16)
         layout.setSpacing(12)
         layout.addLayout(top)
         layout.addWidget(self.split, 1)
-        for key, action in (("Ctrl+F", self.search.setFocus), ("Ctrl+S", self.open_save), ("Escape", self.leave)):
+        for key, action in (("Ctrl+F", self.search.setFocus), ("Ctrl+S", self.save.click), ("Escape", self.leave)):
             QShortcut(QKeySequence(key), self, action)
 
     def show_library(self, library: Library) -> None:
+        self.stop_looking()
         self.library = library
+        self.shown: list[Any] = []
+        self.closer.setText("Look at the images too")
         self.texts = {id(s): text_of(s, library) for s in library.series} | {id(p): p.search_text() for p in library.photos}
         patients = library.patient_count
         parts = []
@@ -246,6 +283,9 @@ class Found(QWidget):
         self.summary.setToolTip(library.root)
         self.unreadable.setPlainText("\n\n".join(f"{path}\n{reason}" for path, reason in library.unreadable[:5000]))
         self.save.setEnabled(bool(library.series or library.photos))
+        self.train.setEnabled(bool(library.series or library.photos))
+        self.verdict.setText(verdict(library))
+        self.closer.setVisible(can_look(library))
         self.leave()
         self.search.blockSignals(True)
         self.search.clear()
@@ -253,6 +293,8 @@ class Found(QWidget):
         self.settings.show_library(library)
         self.details.library = library
         self.scans.make_room(library.series)
+        self.people.show_library(library)
+        self.by_people = is_dataset(library)
         self.other.setEnabled(bool(library.series or library.photos))
         self.sidebar.show_library(library)
         self.sidebar.setVisible(bool(library.series or library.photos or library.unreadable))
@@ -262,8 +304,14 @@ class Found(QWidget):
     # ---- the list
 
     @property
-    def view(self) -> SeriesTable | PhotoList:
-        return self.photos if self.filter and self.filter.of == PHOTOS else self.scans
+    def view(self) -> SeriesTable | PeopleTable | PhotoList:
+        if self.filter and self.filter.of == PHOTOS:
+            return self.photos
+        return self.people if self.by_people else self.scans
+
+    def show_people(self, on: bool) -> None:
+        self.by_people = on
+        self.update_list()
 
     def items(self) -> list:
         return self.library.photos if self.view is self.photos else self.library.series
@@ -278,19 +326,26 @@ class Found(QWidget):
         if self.filter and self.filter.of == UNREADABLE:
             self.search.setEnabled(False)
             self.settings.hide()
+            for tab in self.tabs:
+                tab.hide()
             self.lists.setCurrentWidget(self.unreadable)
             self.details.show_nothing("")
             return
         self.search.setEnabled(True)
         query, view = self.search.text(), self.view
-        scans = view is self.scans
+        scans = view is not self.photos
+        for tab, on in zip(self.tabs, (self.by_people, not self.by_people)):
+            tab.setVisible(scans)
+            tab.setChecked(on)
         rows = [i for i in self.items() if (not self.filter or self.filter.keeps(i)) and matches(self.texts[id(i)], query)]
         if scans:
             rows = self.settings.pick(rows)
+            self.settings.words = query.strip()
             self.settings.count(rows, searched=bool(query.strip()))
+        self.shown = rows
         self.settings.setVisible(scans)
         view.rows.show(rows)
-        if isinstance(view, SeriesTable) and view.horizontalHeader().sortIndicatorSection() >= 0:
+        if isinstance(view, (SeriesTable, PeopleTable)) and view.horizontalHeader().sortIndicatorSection() >= 0:
             view.rows.sort(view.horizontalHeader().sortIndicatorSection(), view.horizontalHeader().sortIndicatorOrder())
         if rows:
             self.lists.setCurrentWidget(view)
@@ -306,6 +361,10 @@ class Found(QWidget):
 
     def show_details(self, *_) -> None:
         view = self.view
+        if isinstance(view, PeopleTable):
+            if series := view.shown_series():
+                self.details.show_series(series)
+            return
         index = view.currentIndex()
         if index.isValid() and index.row() < len(view.rows.rows):
             item = view.rows.rows[index.row()]
@@ -327,28 +386,74 @@ class Found(QWidget):
     # ---- saving
 
     def scopes(self) -> list[Scope]:
-        library, shown, chosen = self.library, list[Any](self.view.rows.rows), list[Any](self.view.chosen())
+        library, shown, chosen = self.library, list[Any](self.shown), list[Any](self.view.chosen())
+        rows = len({i.row() for i in self.view.selectionModel().selectedIndexes()})  # the first row is always selected, which means nothing
         photos = self.view is self.photos
         what = ("photo", "photos") if photos else ("series", "series")
         both = [plural(len(library.series), "series", "series")] if library.series else []
         both += [plural(len(library.photos), "photo")] if library.photos else []
         found: list[Scope] = [(f"Everything: {' and '.join(both)}", library.series, library.photos)]
         parts = [("What the list shows", shown)] if shown and len(shown) < len(self.items()) else []
-        if 1 < len(chosen) < len(shown):
+        if rows > 1 and len(chosen) < len(shown):
             parts.append(("Selected", chosen))
         for name, items in parts:
             found.append((f"{name}: {plural(len(items), *what)}", [] if photos else items, items if photos else []))
+        return found
+
+    def recipes(self, scopes: list[Scope]) -> list[dict[str, Any] | None]:
+        """For each scope the recipe that finds the same again. Rows selected by hand have none, and neither has a kind of problem."""
+        found: list[dict[str, Any] | None] = [write_recipe(self.library, Choice())]
+        by_kind = self.filter is not None and not all(self.filter.keeps(i) for i in self.items())
+        for name, _, _ in scopes[1:]:
+            again = name.startswith("What the list shows") and not by_kind and self.view is not self.photos
+            found.append(self.settings.as_recipe() if again else None)
         return found
 
     def compare(self) -> None:
         if folder := QFileDialog.getExistingDirectory(self, "Compare with which folder?"):
             CompareDialog(self.library, folder, self).exec()
 
-    def open_save(self) -> None:
+    def open_save(self, offered: tuple[int, ...]) -> None:
         if self.save.isEnabled():
-            dialog = SaveDialog(self.library, self.scopes(), self, pictures=self.view is self.photos)
+            scopes = self.scopes()
+            dialog = SaveDialog(self.library, scopes, self, self.view is self.photos, offered, self.recipes(scopes), self.settings.split)
             dialog.look_at.connect(self.look_at)
             dialog.exec()
+
+    # ---- what only the images show
+
+    def look_closer(self) -> None:
+        if self.looking and self.looking.isRunning():
+            self.looking.end()
+            return
+        self.looking = Work(check_images, self.library)
+        self.looking.progress.connect(lambda done, total: self.closer.setText(f"Looking at {done:,} of {total:,}. Stop"))
+        self.looking.done.connect(self.show_odd)
+        self.looking.failed.connect(self.verdict.setText)
+        self.closer.setText("Looking at the images. Stop")
+        self.looking.start()
+
+    def show_odd(self, found: list[tuple[Series, Finding]]) -> None:
+        self.closer.setText("Look at the images too")
+        if self.looking and self.looking.stopping:
+            return
+        for series, finding in found:
+            series.findings.append(finding)
+        self.closer.hide()
+        self.texts |= {id(s): text_of(s, self.library) for s, _ in found}
+        said = f"{plural(len(found), 'image looks', 'images look')} odd" if found else "Nothing odd in the images"
+        self.verdict.setText(f"{verdict(self.library)} {said}.")
+        self.scans.make_room(self.library.series)
+        self.people.show_library(self.library)
+        self.sidebar.show_library(self.library)
+        first = self.sidebar.currentItem()
+        self.show_filter(first.data(Qt.ItemDataRole.UserRole) if first else None)
+
+    def stop_looking(self) -> None:
+        if self.looking and self.looking.isRunning():
+            self.looking.done.disconnect()
+            self.looking.end()
+            self.looking.wait(5000)
 
 
 def text_of(series: Series, library: Library) -> str:
@@ -406,6 +511,7 @@ class Window(QMainWindow):
         if self.work:
             self.work.end()
             self.work.wait(5000)
+        self.found.stop_looking()
         self.found.details.close_loaders()
         self.found.photos.rows.thumbnails.close()
 

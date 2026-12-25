@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from scantidy.fields import Field, read_wish
 from scantidy.geometry import floats
 from scantidy.model import Library, Photo, Series
+from scantidy.people import who_has
 
 MAKERS = {
     "siemens": "Siemens", "ge": "GE", "gems": "GE", "g.e.": "GE", "general electric": "GE", "philips": "Philips", "toshiba": "Canon (Toshiba)",
@@ -82,16 +83,20 @@ class Choice:
 
     wanted: dict[Setting, set[str]] = field(default_factory=dict)
     fields: list[Field] = field(default_factory=list)
+    needs: set[str] = field(default_factory=set)  # only people who have all of these: flair, Slide, IDH
     whole: bool = False  # everything of the patients who have such a scan, not only the scan itself
 
     def __bool__(self) -> bool:
-        return any(self.wanted.values()) or bool(self.fields)
+        return any(self.wanted.values()) or bool(self.fields) or bool(self.needs)
 
     def fits(self, series: Series, but: Setting | Field | None = None) -> bool:
         settings = all(not values or s is but or s.of(series).casefold() in values for s, values in self.wanted.items())
         return settings and all(f is but or f.fits(series) for f in self.fields)
 
     def pick(self, series: list[Series], library: Library, but: Setting | Field | None = None) -> list[Series]:
+        if self.needs:
+            complete = who_has(library, self.needs)
+            series = [s for s in series if library.person(s).casefold() in complete]
         found = [s for s in series if self.fits(s, but)]
         if not self.whole or not self:
             return found

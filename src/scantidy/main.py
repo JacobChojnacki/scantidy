@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import sys
 
+from typing import Any
+
 from scantidy import __version__
 from scantidy.model import Library, Photo, Series, matches, plural
 from scantidy.settings import SETTINGS, how_many, read_choice
@@ -32,11 +34,22 @@ def parser() -> argparse.ArgumentParser:
             help=f"only scans made like this, e.g. --with voltage=120 --with kernel=B30. Settings: {words}; or any DICOM field or column of a table in the folder, "
             "also with a range: EchoTime=80..120, PatientSex=F, IDH=mutant, ContrastBolusAgent=any (or none)",
         )  # fmt: skip
+        command.add_argument(
+            "--needs",
+            action="append",
+            default=[],
+            metavar="WHAT",
+            help="only patients who have this: a kind of image or a column, e.g. --needs flair --needs IDH",
+        )
+        command.add_argument(
+            "--recipe", default="", metavar="FILE", help="choose as in this recipe.json, which a split or the window has written"
+        )
         command.add_argument("--whole-patients", action="store_true", help="with --with: everything of the patients who have such a scan")
         return command
 
     add("open", "Open the window with a folder")
-    add("check", "List all problems. Ends with code 1 when there are any")
+    check = add("check", "List all problems. Ends with code 1 when there are any")
+    check.add_argument("--images", action="store_true", help="also look at the images: swapped names, cut off or turned (slower)")
     add("fields", "List the DICOM fields and what tables in the folder say, with examples, to use with --with")
     table = add("table", "Save the metadata as a CSV table", "CSV file to write")
     kind = table.add_mutually_exclusive_group()
@@ -77,6 +90,16 @@ def parser() -> argparse.ArgumentParser:
         "--patients", default="", metavar="TABLE.CSV", help="who is on which picture: a CSV with the columns file and patient"
     )
     split.add_argument("--keep", default="", metavar="FILES.CSV", help="files.csv of an earlier split: everything in it stays where it was")
+    nnunet = add("nnunet", "Write a folder that nnU-Net can plan and train on", "folder that will contain the dataset, usually nnUNet_raw")
+    nnunet.add_argument(
+        "--image",
+        action="append",
+        default=[],
+        metavar="KIND",
+        help="images to use, e.g. --image flair --image t1ce (default: all usual ones)",
+    )
+    nnunet.add_argument("--even", action="append", default=[], metavar="COLUMN", help="spread a column of a table evenly over the rounds")
+    nnunet.add_argument("--seed", type=int, default=0, help="another number gives other rounds")
     compare = add("compare", "Find patients and images that are in two folders, for example in training and test", "the other folder")
     compare.add_argument("--save", default="", metavar="OUT.CSV", help="write the list to this file")
     forget = commands.add_parser("forget", help="Delete what scantidy remembers about a folder")
@@ -130,14 +153,15 @@ def command_line(options: argparse.Namespace) -> int:
         return 0
 
     library = scan(options.folder, show_progress)
-    series = [s for s in library.series if matches(s.search_text(), options.find)]
-    photos = [p for p in library.photos if matches(p.search_text(), options.find)]
     print(summary(library))
-    if options.settings:
-        series, photos = read_choice(options.settings, library.series, library, options.whole_patients).pick(series, library), []
-        print(f"Chosen: {plural(how_many(series, library), 'patient')}, {plural(len(series), 'series', 'series')}")
+    series, photos, recipe = select(options, library)
 
     if options.command == "check":
+        if options.images:
+            from scantidy.learn.odd import check_images
+
+            for one, finding in check_images(library, show_progress):
+                one.findings.append(finding)
         found = [(label(s), f) for s in series for f in s.findings] + [(p.path, f) for p in photos for f in p.findings]
         for name, finding in found:
             print(f"{finding.level:8}{name}: {finding.text}")
@@ -152,13 +176,17 @@ def command_line(options: argparse.Namespace) -> int:
         return write_table(options, library, series, photos)
 
     if options.command == "split":
-        return write_split(options, library, series, photos)
+        return write_split(options, library, series, photos, recipe)
 
     if options.command == "compare":
         library.series, library.photos = series, photos
         return compare_folders(options, library)
 
-    if options.command == "copy":
+    if options.command == "nnunet":
+        from scantidy.save.nnunet import save_nnunet
+
+        result = save_nnunet(library, series, photos, options.to, options.image, options.even, options.seed, show_progress)
+    elif options.command == "copy":
         result = save_sorted(library, series, photos, options.to, show_progress)
     else:
         from scantidy.clean.header import Options
@@ -180,8 +208,39 @@ def command_line(options: argparse.Namespace) -> int:
     return int(bool(result.failed))
 
 
-def write_split(options: argparse.Namespace, library: Library, series: list[Series], photos: list[Photo]) -> int:
+def select(options: argparse.Namespace, library: Library) -> tuple[list[Series], list[Photo], dict[str, Any]]:
+    """What the options leave, and the recipe that leaves the same."""
+    from scantidy.recipe import read_recipe, write_recipe
+
+    words = options.find
+    choice = read_choice(options.settings, library.series, library, options.whole_patients)
+    before: dict[str, Any] = {}
+    if options.recipe:
+        written, before, notes = read_recipe(options.recipe, library)
+        words = words or str(before.get("words", ""))
+        choice.fields += written.fields
+        choice.needs |= written.needs
+        choice.whole |= written.whole
+        for setting, values in written.wanted.items():
+            choice.wanted.setdefault(setting, values)
+        for note in notes:
+            print(f"note: {note}")
+    choice.needs |= set(options.needs)
+    series = [s for s in library.series if matches(s.search_text(), words)]
+    photos = [p for p in library.photos if matches(p.search_text(), words)]
+    if choice:
+        series, photos = choice.pick(series, library), []
+        print(f"Chosen: {plural(how_many(series, library), 'patient')}, {plural(len(series), 'series', 'series')}")
+    return series, photos, write_recipe(library, choice, words) | {"split": before.get("split", {})}
+
+
+def write_split(options: argparse.Namespace, library: Library, series: list[Series], photos: list[Photo], recipe: dict[str, Any]) -> int:
     from scantidy.learn.split import save_split
+
+    how = recipe["split"]  # of the recipe that was read; what is typed now counts more
+    if tuple(options.shares) == (70, 15, 15) and not options.folds:
+        options.shares, options.folds = how.get("shares", options.shares), how.get("folds", 0)
+    options.seed, options.even = options.seed or how.get("seed", 0), options.even or how.get("even", [])
 
     if min(options.shares) < 0 or not options.shares[0]:
         raise ValueError("Shares must be positive numbers.")
@@ -197,6 +256,7 @@ def write_split(options: argparse.Namespace, library: Library, series: list[Seri
         options.patients,
         options.even,
         options.folds,
+        recipe,
         show_progress,
     )
     for part, (groups, count) in result.counts.items():

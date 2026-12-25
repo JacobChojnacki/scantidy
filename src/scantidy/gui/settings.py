@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLayout, QLayoutItem, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QFileDialog, QHBoxLayout, QLayout, QLayoutItem, QMenu, QPushButton, QVBoxLayout, QWidget
 
 from scantidy.fields import Fact, Field
 from scantidy.gui.basics import MenuButton, StayingMenu, button, label
 from scantidy.gui.more import MoreFields
 from scantidy.model import Library, Series, plural
+from scantidy.people import holdings
 from scantidy.read.tables import main_facts
+from scantidy.recipe import read_recipe, save_recipe, write_recipe
 from scantidy.settings import SETTINGS, Choice, Setting, how_many, values_in
 
 
@@ -20,14 +23,22 @@ class SettingsRow(QWidget):
     """One button per setting that differs in this folder. Settings that are the same everywhere choose nothing."""
 
     changed = Signal()
+    said = Signal(str)  # the words a recipe searches for
 
     def __init__(self) -> None:
         super().__init__()
         self.library = Library("")
+        self.words = ""  # what is typed in the search box; part of a recipe
         self.choice = Choice()
         self.names: dict[Setting, dict[str, str]] = {}
         above = QWidget()
         self.line = Flow(above)
+        self.split: dict[str, Any] = {}  # how to split, if a recipe says so
+        self.needs = MenuButton("Must have")
+        self.needs.setToolTip("Only patients who have all of these images")
+        self.needs.setMenu(StayingMenu(self.needs))
+        self.needs.menu().aboutToShow.connect(self.fill_needs)
+        self.line.addWidget(self.needs)
         self.buttons: dict[Setting, QPushButton] = {}
         for setting in SETTINGS:
             made = MenuButton(setting.title)
@@ -41,6 +52,15 @@ class SettingsRow(QWidget):
         self.more = button("More fields", "filter", self.open_more)
         self.more.setToolTip("Any field of the DICOM files, and what tables in the folder say about the patients")
         self.line.addWidget(self.more)
+        self.recipe = MenuButton("Recipe")
+        self.recipe.setToolTip("Keep this choice as a small file, and make the same choice again later or in another folder")
+        kept = QMenu(self.recipe)
+        self.keep = kept.addAction("Save this choice", self.save_recipe)
+        kept.addAction("Open a recipe", self.open_recipe)
+        self.recipe.setMenu(kept)
+        self.line.addWidget(self.recipe)
+        self.told = label("", "note")
+        self.told.hide()
         self.whole = QCheckBox("Everything of these patients")
         self.whole.setToolTip("Also their other scans, slides and segmentations, so that each patient stays complete")
         self.whole.toggled.connect(self.set_whole)
@@ -59,9 +79,12 @@ class SettingsRow(QWidget):
         both.setSpacing(4)
         both.addWidget(above)
         both.addWidget(self.below)
+        both.addWidget(self.told)
 
     def show_library(self, library: Library) -> None:
-        self.library, self.choice = library, Choice()
+        self.library, self.choice, self.split = library, Choice(), {}
+        self.words = ""
+        self.told.hide()
         self.whole.blockSignals(True)
         self.whole.setChecked(False)
         self.whole.blockSignals(False)
@@ -74,6 +97,7 @@ class SettingsRow(QWidget):
                 self.names[setting] = {name.casefold(): name for name, _ in values}
         self.facts = main_facts(library)
         self.more.setVisible(bool(library.series))
+        self.recipe.setVisible(bool(library.series))
         self.refresh()
 
     def fill(self, setting: Setting) -> None:
@@ -82,7 +106,9 @@ class SettingsRow(QWidget):
         menu.clear()
         left = dict(
             values_in(
-                Choice(self.choice.wanted, self.choice.fields).pick(self.library.series, self.library, but=setting), setting, self.library
+                Choice(self.choice.wanted, self.choice.fields, self.choice.needs).pick(self.library.series, self.library, but=setting),
+                setting,
+                self.library,
             )
         )
         chosen = self.choice.wanted.get(setting, set())
@@ -92,6 +118,55 @@ class SettingsRow(QWidget):
             action.setEnabled(bool(count) or value in chosen)
             action.toggled.connect(lambda on, s=setting, v=value: self.set_value(s, v, on))
             menu.addAction(action)
+
+    def fill_needs(self) -> None:
+        """Kinds of images, with how many patients would be left if this one is needed as well."""
+        menu = self.needs.menu()
+        menu.clear()
+        for name in [*holdings(self.library).columns, *(f.title for f in self.facts)]:
+            with_it = Choice(self.choice.wanted, self.choice.fields, {*self.choice.needs, name}).pick(self.library.series, self.library)
+            count = how_many(with_it, self.library)
+            action = QAction(f"{name.replace('&', '&&')}\t{count:,}", menu, checkable=True, checked=name in self.choice.needs)
+            action.setEnabled(bool(count) or name in self.choice.needs)
+            action.toggled.connect(lambda on, n=name: self.set_need(n, on))
+            menu.addAction(action)
+
+    def set_need(self, name: str, on: bool) -> None:
+        self.choice.needs.add(name) if on else self.choice.needs.discard(name)
+        self.refresh()
+        self.changed.emit()
+
+    def save_recipe(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(self, "Save this choice", "recipe.json", "Recipe (*.json)")
+        if path:
+            save_recipe(self.as_recipe(), path)
+
+    def as_recipe(self) -> dict[str, Any]:
+        return write_recipe(self.library, self.choice, self.words, self.split)
+
+    def open_recipe(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Open a recipe", "", "Recipe (*.json)")
+        if path:
+            self.use_recipe(path)
+
+    def use_recipe(self, path: str) -> None:
+        try:
+            choice, recipe, notes = read_recipe(path, self.library)
+        except ValueError as error:
+            self.told.setText(str(error))
+            self.told.show()
+            return
+        self.choice, self.split = choice, dict(recipe.get("split") or {})
+        self.whole.blockSignals(True)
+        self.whole.setChecked(choice.whole)
+        self.whole.blockSignals(False)
+        for setting, values in choice.wanted.items():  # also what this folder does not have, so that it can be taken away
+            self.names.setdefault(setting, {}).update({v: v for v in values if v not in self.names.get(setting, {})})
+        self.told.setText("\n".join(notes))
+        self.told.setVisible(bool(notes))
+        self.refresh()
+        self.said.emit(str(recipe.get("words", "")))
+        self.changed.emit()
 
     def set_value(self, setting: Setting, value: str, on: bool) -> None:
         values = self.choice.wanted.setdefault(setting, set())
@@ -119,19 +194,24 @@ class SettingsRow(QWidget):
     def reset(self) -> None:
         self.choice.wanted.clear()
         self.choice.fields.clear()
+        self.choice.needs.clear()
+        self.told.hide()
         self.refresh()
         self.changed.emit()
 
     def refresh(self) -> None:
+        needs = sorted(self.choice.needs, key=str.casefold)
+        more = f" +{len(needs) - 2}" if len(needs) > 2 else ""
+        self.needs.setText(f"Must have: {', '.join(needs[:2])}{more}" if needs else "Must have")
+        self.needs.setVisible(len(holdings(self.library).columns) > 1)
+        self.mark(self.needs, bool(needs))
+        self.keep.setEnabled(bool(self.choice))
         for setting, made in self.buttons.items():
             chosen = [name for value, name in self.names.get(setting, {}).items() if value in self.choice.wanted.get(setting, ())]
             more = f" +{len(chosen) - 1}" if len(chosen) > 1 else ""
             made.setText(f"{setting.title}: {chosen[0]}{more}" if chosen else setting.title)
             made.setVisible(setting in self.names)
-            if made.property("on") != bool(chosen):
-                made.setProperty("on", bool(chosen))
-                made.style().unpolish(made)
-                made.style().polish(made)
+            self.mark(made, bool(chosen))
         for made in self.others:
             self.line.removeWidget(made)
             made.hide()
@@ -141,12 +221,20 @@ class SettingsRow(QWidget):
         for fact in self.facts:
             if fact.tag not in taken:
                 self.add_button(fact.title, lambda f=fact: self.open_more(start=f.fresh()))
-        self.line.removeWidget(self.more)
-        self.line.addWidget(self.more)
+        for last in (self.more, self.recipe):
+            self.line.removeWidget(last)
+            self.line.addWidget(last)
         for wanted in self.choice.fields:
             self.add_button(f"{wanted.title}: {wanted.wanted()}", lambda f=wanted: self.open_more(f)).setProperty("on", True)
         for part in (self.below, self.whole, self.clear):
             part.setVisible(bool(self.choice))
+
+    @staticmethod
+    def mark(made: QPushButton, on: bool) -> None:
+        if made.property("on") != on:
+            made.setProperty("on", on)
+            made.style().unpolish(made)
+            made.style().polish(made)
 
     def add_button(self, text: str, action: Callable) -> QPushButton:
         made = button(text.replace("&", "&&"), "filter", action)

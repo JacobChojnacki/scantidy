@@ -101,6 +101,7 @@ class Fact(Field):
     """What a table in the folder says about the patients. It holds for every image of a patient."""
 
     source: str = ""  # the table
+    group: str = ""  # as the table itself sorts its facts: Markers, Mutations
     who: Callable[[Any], str] = field(default=lambda item: item.patient, repr=False)
 
     def of(self, series: Series) -> tuple[str, ...]:

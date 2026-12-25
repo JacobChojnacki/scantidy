@@ -19,6 +19,14 @@ What the [README](../README.md) leaves out.
 - **Geometry**: no position, orientation or Hounsfield scale; volumes of one patient that do not fit on each other
 - **Privacy**: names in the image, a photo of the slide's label, the place where a photo was taken
 
+**Look at the images too** compares the images themselves, about 100 scans in a second. It needs at least 20 patients with the same kinds
+of images, because only then is it clear what is usual. It finds
+
+- two sequences of one patient with swapped names, for example a T1 that is called T1ce
+- images that are cut off, turned or damaged
+
+It is a hint, not a proof: look at the image before you change anything. Noise is not noticed. [How well it works](results.md)
+
 ## Finding patients by how they were scanned
 
 Buttons above the list choose by manufacturer, scanner, tube voltage, kernel, field strength and slice thickness. “SIEMENS” and “Siemens
@@ -36,6 +44,14 @@ patients into a few groups, such as IDH status, get a button of their own; all o
 for whom something is stored, for example every patient with any mutation of a gene. Columns with file names or notes are left out.
 
 *Everything of these patients* adds their other scans, slides and segmentations.
+
+**Must have** leaves only patients who have all the kinds of images you tick, or a value in a table. A kind is the name of a sequence if many
+patients have one of that name (flair, t1ce), and otherwise CT, MR, Slide and so on.
+
+**Recipe** saves the words, fields and ranges you chose as a small JSON file. Opened in the same folder, it finds the same patients; in
+another folder, it says what is different. Every split of the whole folder or of what the list shows also writes a `recipe.json`, with its
+shares and its seed. With it, and the same images, the split comes out the same. Rows selected by hand, or by a kind of problem on the left,
+are not in a recipe.
 
 ## Copies
 
@@ -59,6 +75,17 @@ dataset, a single test set is a matter of luck. If the folder has label volumes,
 it into the folder of the dataset in `nnUNet_raw` before planning, or in `nnUNet_preprocessed` afterwards. Cases are called like their
 label file without the ending: `Hip_001`, `BraTS2021_00100`.
 
+**Folder for nnU-Net.** Writes `Dataset100_…` (or the next free number) with `imagesTr`, `labelsTr`, `dataset.json` and `splits_final.json`.
+Save it into your `nnUNet_raw`. Planning takes the rounds along (seen in nnU-Net 2.9). With an older version, copy `splits_final.json` into
+the folder of the dataset in `nnUNet_preprocessed` afterwards.
+
+- Used are the images on the same grid as the segmentation that at least 80 % of the cases have, or those you tick. Cases without one of them
+  are held back, and so are scans with missing or uneven slices.
+- nnU-Net wants labels without gaps, so the labels 1, 2, 4 become 1, 2, 3. The result and `dataset.json` say what is what.
+- One voxel can have only one label. Where structures overlap, as contours do, the smaller one counts.
+- A structure that is not marked in a case is background for nnU-Net. The result names the structures that are not marked everywhere.
+- It is for this computer, not for sharing: faces and the names of volume files stay.
+
 When scans and slides come from two archives, one person often has two numbers. If a CSV table in the folder has both numbers in one
 row, they are joined without asking for anything, and the result names the table. In cleaned copies and volumes, such a person has one code. A table that leaves doubt joins nobody. Patients on
 JPEG files are read from names like `sub-01`, or from `--patients who.csv` (columns `file` and `patient`). `--keep files.csv` leaves
@@ -77,16 +104,18 @@ both), all 20 were found, and four more that carry another file name.
 
 ## Command line
 
-Every command except `forget` can be limited: `--find "mr brain"` by words, and `--with` by how the scan was made.
+Every command except `forget` can be limited: `--find "mr brain"` by words, `--with` by how the scan was made, `--needs flair --needs Slide`
+by what a patient has, and `--recipe recipe.json` by an earlier choice.
 
 ```
-scantidy check   FOLDER                 list all problems; exit code 1 if there are any
+scantidy check   FOLDER                 list all problems (--images: look at the images too); exit code 1 if there are any
 scantidy fields  FOLDER                 list the DICOM fields and columns of tables, with examples
 scantidy table   FOLDER OUT.csv         one row per series (--patients, --structures, --images, --photos, --statistics)
 scantidy copy    FOLDER TO              sorted copy
 scantidy share   FOLDER TO              copy without patient details (--research, --keep-faces, --add COLUMN)
 scantidy volumes FOLDER TO              NIfTI volumes with segmentations (--keep-faces, --add COLUMN)
 scantidy split   FOLDER TO              leak-free split (--shares 70 15 15, --seed, --keep, --patients, --even, --folds, --photos)
+scantidy nnunet  FOLDER TO              folder for nnU-Net (--image, --even, --seed)
 scantidy compare FOLDER OTHER           patients and images in both folders (--save OUT.CSV); exit code 1 if there are any
 scantidy forget  FOLDER                 delete what scantidy remembers about a folder
 ```

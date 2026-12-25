@@ -14,6 +14,10 @@ The apps are not signed, so macOS and Windows warn when they are opened for the 
 - Find patients by manufacturer, scanner, tube voltage, kernel, or any other DICOM field, also by a range
 - Use what CSV tables in the folder say about the patients: find them by it, or spread it evenly in a split
 - A split that keeps all kinds of images of a patient together, also when scans and slides use different numbers, and 5 rounds for cross-validation with a file for nnU-Net
+- A table of patients: who has which images, and who has all of them
+- Folders that nnU-Net can plan and train on right away
+- Recipes: make the same choice and the same split again
+- Hints about images with swapped names, and images that are cut off, turned or damaged
 - Compare two folders: which patients and images are in both
 - A new window: problems on the left, a large view with zoom, a ruler and CT windows
 

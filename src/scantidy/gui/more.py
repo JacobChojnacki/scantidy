@@ -26,8 +26,30 @@ from scantidy.gui.work import Work
 from scantidy.model import Library, Series, plural
 from scantidy.settings import Choice, how_many
 
-FIELD = Qt.ItemDataRole.UserRole
+FIELD, GROUP = Qt.ItemDataRole.UserRole, Qt.ItemDataRole.UserRole + 1
+ALL = "All"
+ORDER = ["Patient", "Scanner", "Image", "Study"]
+DICOM_GROUPS = {0x0010: "Patient", 0x0018: "Scanner", 0x0028: "Image"}
 MOST = 500  # values shown; a field with more is chosen by a range or by searching
+
+
+def group_of(field: Field) -> str:
+    """Where to look for a field: what a table says, the patient, the scanner, the image or the study."""
+    if isinstance(field, Fact):
+        return field.group or "Tables"
+    return DICOM_GROUPS.get(field.tag.group, "Study") if not isinstance(field.tag, str) else "Study"
+
+
+class InGroups(QSortFilterProxyModel):
+    """One group of fields. A search looks in all of them."""
+
+    group = ""
+
+    def filterAcceptsRow(self, row: int, parent) -> bool:
+        if not super().filterAcceptsRow(row, parent):
+            return False
+        searched = bool(self.filterRegularExpression().pattern())
+        return searched or not self.group or self.sourceModel().index(row, 0, parent).data(GROUP) == self.group
 
 
 class MoreFields(QDialog):
@@ -39,7 +61,7 @@ class MoreFields(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Choose by any field")
-        self.resize(620, 560)
+        self.resize(760, 560)
         self.library, self.choice, self.change = library, choice, change
         self.field: Field | None = None
         self.work: Work | None = None
@@ -98,7 +120,7 @@ class MoreFields(QDialog):
         self.search.setClearButtonEnabled(True)
         self.model = QStandardItemModel(0, 3)
         self.model.setHorizontalHeaderLabels(["Field", "From", "Values"])
-        self.proxy = QSortFilterProxyModel()
+        self.proxy = InGroups()
         self.proxy.setSourceModel(self.model)
         self.proxy.setFilterCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         self.table = QTableView()
@@ -125,13 +147,24 @@ class MoreFields(QDialog):
             "Its columns then appear here.",
             "quiet",
         )
+        self.groups = QListWidget()
+        self.groups.setObjectName("values")
+        self.groups.setFixedWidth(150)
+        self.groups.setAccessibleName("Groups of fields")
+        self.groups.currentTextChanged.connect(self.show_group)
+        both = QHBoxLayout()
+        both.addWidget(self.groups)
+        both.addWidget(self.table, 1)
         layout.addWidget(self.search)
         layout.addWidget(self.nothing)
-        layout.addWidget(self.table, 1)
+        layout.addLayout(both, 1)
         layout.addWidget(self.other, 0, Qt.AlignmentFlag.AlignLeft)
         return page
 
     def show_fields(self, found: list[tuple[Field, list[str]]]) -> None:
+        there = list(dict.fromkeys(group_of(f) for f, _ in found))  # tables first, they are the ones that were added on purpose
+        self.groups.addItems([ALL, *(g for g in there if g not in ORDER), *(g for g in ORDER if g in there)])
+        self.groups.setVisible(self.groups.count() > 2)
         for field, values in found:
             source = field.source if isinstance(field, Fact) else "DICOM"
             row = [QStandardItem(field.title), QStandardItem(source.rsplit("/", 1)[-1]), QStandardItem(examples(values, 5))]
@@ -139,11 +172,17 @@ class MoreFields(QDialog):
                 item.setEditable(False)
                 item.setToolTip(item.text())
             row[0].setData(field, FIELD)
+            row[0].setData(group_of(field), GROUP)
             self.model.appendRow(row)
         self.nothing.setVisible(not found)
         self.table.setVisible(bool(found))
+        self.groups.setCurrentRow(0)
         self.pages.setCurrentIndex(1)
         self.search.setFocus()
+
+    def show_group(self, name: str) -> None:
+        self.proxy.group = "" if name == ALL else name
+        self.proxy.invalidate()
 
     def narrow(self, text: str) -> None:
         self.proxy.setFilterFixedString(text.strip())

@@ -29,19 +29,26 @@ number used for two people.
 **3. Find the patients you need.** By manufacturer, tube voltage, kernel, or any other DICOM field, such as an echo time from 80 to 120.
 If a CSV table with patient data lies in the folder, its columns work too: IDH status, age, diagnosis.
 
-![Buttons for manufacturer, scanner, tube voltage and kernel above the list](docs/filter.png)
+**4. See who has everything.** One row per patient, one column per kind of image. *Must have* leaves only the patients who have, for
+example, a CT and a radiation dose. *Recipe* keeps your choice as a small file, so that you can make the same one again.
 
-**4. Save what you need.** The whole folder, or only what the list shows:
+![A table of patients with ticks for CT, plan, dose and contours, and only those who have a CT and a dose](docs/filter.png)
 
-| | |
+**5. Save what you need.** The whole folder, or only what the list shows.
+
+| Save a copy | |
 | --- | --- |
 | **Sorted copy** | Folders by patient and study |
 | **Copy without patient details** | Names, dates, writing in images and faces are removed |
-| **Volumes for research** | One NIfTI file per scan, masks on the same grid, and age or diagnosis from your table if you want |
-| **Split** | Training, validation and test. A patient is never in two parts, also when scans and slides use different numbers. Diagnosis or IDH status can be spread evenly. Also in 5 rounds, for cross-validation |
 | **Table** | Patients, scans and structures as CSV |
 
-**5. Compare two folders.** Are patients of your training set also in the test set? Also when the same image has another name, size or
+| Prepare for training | |
+| --- | --- |
+| **Split** | Training, validation and test. A patient is never in two parts, also when scans and slides use different numbers. Diagnosis or IDH status can be spread evenly. Also in 5 rounds, for cross-validation |
+| **Volumes for research** | One NIfTI file per scan, masks on the same grid, and age or diagnosis from your table if you want |
+| **Folder for nnU-Net** | Images, segmentations, `dataset.json` and 5 rounds, ready to plan and train |
+
+**6. Compare two folders.** Are patients of your training set also in the test set? Also when the same image has another name, size or
 patient number.
 
 ## Good to know

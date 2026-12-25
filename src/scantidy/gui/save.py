@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import os
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import QSettings, QStandardPaths, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices
@@ -34,13 +35,17 @@ from scantidy.gui.work import Work
 from scantidy.learn.split import save_split
 from scantidy.model import Library, Photo, Series, human_size, plural
 from scantidy.save.files import Result, new_folder
+from scantidy.save.nnunet import USUAL, cases_of, save_nnunet, usual_images
 from scantidy.save.private import save_without_details
 from scantidy.save.sorted import save_sorted
 from scantidy.save.tables import held_back_table, save_patient_table, save_photo_table, save_series_table, save_structure_table
 from scantidy.save.volumes import save_volumes
 
 Scope = tuple[str, list[Series], list[Photo]]
-SORTED, PRIVATE, VOLUMES, SPLIT, TABLE = range(5)
+SORTED, PRIVATE, VOLUMES, SPLIT, TABLE, NNUNET = range(6)
+COPIES = (SORTED, PRIVATE, TABLE)
+TRAINING = (SPLIT, VOLUMES, NNUNET)
+AS_BEFORE = -1
 
 
 @dataclass(frozen=True)
@@ -76,6 +81,12 @@ KINDS = [
         "To count. CSV files for Excel, R or Python: patients, scans, marked structures and photos, with all problems.",
         "Save table",
     ),
+    Kind(
+        "Folder for nnU-Net",
+        "To train nnU-Net on this computer. Images, segmentations, dataset.json and 5 rounds, as it wants them. Faces and file names stay.",
+        "Save for nnU-Net",
+        "Writing",
+    ),
 ]
 
 
@@ -94,10 +105,20 @@ def save_table(library: Library, series: list[Series], photos: list[Photo], pare
 class SaveDialog(QDialog):
     look_at = Signal(str)  # the folder of the copy, to be opened in the window
 
-    def __init__(self, library: Library, scopes: list[Scope], parent: QWidget | None = None, pictures: bool = False) -> None:
+    def __init__(
+        self,
+        library: Library,
+        scopes: list[Scope],
+        parent: QWidget | None = None,
+        pictures: bool = False,
+        offered: tuple[int, ...] = COPIES,
+        recipes: Sequence[dict[str, Any] | None] = (),
+        split: dict[str, Any] | None = None,
+    ) -> None:
         super().__init__(parent)
         self.pictures = pictures  # the photo list was in front
-        self.setWindowTitle("Save a copy")
+        self.offered, self.recipes, self.split = offered, recipes, split or {}
+        self.setWindowTitle("Save a copy" if SORTED in offered else "Prepare for training")
         self.setMinimumWidth(600)
         self.library, self.scopes = library, scopes
         self.work: Work | None = None
@@ -121,8 +142,14 @@ class SaveDialog(QDialog):
         for number, kind in enumerate(KINDS):
             frame = Choice(kind)
             self.kinds.addButton(frame.radio, number)
-            layout.addWidget(frame)
             self.frames.append(frame)
+            frame.setVisible(number in self.offered)
+        for number in self.offered:
+            layout.addWidget(self.frames[number])
+        for number, frame in enumerate(self.frames):
+            if number not in self.offered:
+                frame.setParent(page)
+                frame.hide()
 
         self.research = QCheckBox("Keep what research needs")
         self.research.setToolTip("Sex, age, size, weight, safe words of the series names, and dates moved by a secret number of days")
@@ -159,7 +186,25 @@ class SaveDialog(QDialog):
         self.about.setToolTip("Writes what a table in the folder says about the patients to patients.csv, under their codes")
         inside.addWidget(self.about)
 
-        self.how = QWidget()  # only for the split
+        self.images = MenuButton("")
+        images = StayingMenu(self.images)
+        cases = cases_of(self.library, self.library.series) if NNUNET in self.offered else []
+        for name, count in usual_images(cases):
+            action = QAction(f"{name.replace('&', '&&')}\t{count:,}", images, checkable=True, checked=count >= USUAL * len(cases))
+            action.setData(name)
+            action.toggled.connect(self.say_images)
+            images.addAction(action)
+        self.images.setMenu(images)
+        self.kinds_used = QWidget()
+        used = QHBoxLayout(self.kinds_used)
+        used.setContentsMargins(26, 6, 0, 0)
+        used.addWidget(label("Images", wrap=False))
+        used.addWidget(self.images)
+        used.addStretch()
+        self.frames[NNUNET].inside.addWidget(self.kinds_used)
+        self.say_images()
+
+        self.how = QWidget()  # for the split; nnU-Net always gets five rounds
         both = QGridLayout(self.how)
         both.setContentsMargins(26, 6, 0, 0)
         both.setColumnStretch(2, 1)
@@ -167,7 +212,8 @@ class SaveDialog(QDialog):
         self.rounds.setAccessibleName("How")
         self.rounds.addItem("Once: 70 % training, 15 % validation, 15 % test", 0)
         self.rounds.addItem("In 5 rounds: everyone is tested once", 5)
-        both.addWidget(label("How", wrap=False), 0, 0)
+        self.once_or_rounds = label("How", wrap=False)
+        both.addWidget(self.once_or_rounds, 0, 0)
         both.addWidget(self.rounds, 0, 1)
         self.spread = DropDown()
         self.spread.setAccessibleName("Also spread evenly")
@@ -179,6 +225,12 @@ class SaveDialog(QDialog):
             both.addWidget(label("Also spread evenly", wrap=False), 1, 0)
             both.addWidget(self.spread, 1, 1)
         self.frames[SPLIT].inside.addWidget(self.how)
+        if self.split:  # an opened recipe says how
+            folds, shares = self.split.get("folds", 0), self.split.get("shares", (70, 15, 15))
+            how = f"{folds} rounds" if folds else " / ".join(f"{share:g} %" for share in shares)
+            self.rounds.addItem(f"As in the recipe: {how}", AS_BEFORE)
+            self.rounds.setCurrentIndex(self.rounds.count() - 1)
+            self.spread.setCurrentIndex(max(0, self.spread.findData(next(iter(self.split.get("even", [])), ""))))
 
         row = QHBoxLayout()
         self.scope = DropDown()
@@ -200,7 +252,7 @@ class SaveDialog(QDialog):
         layout.addSpacing(4)
         layout.addWidget(self.error)
         layout.addLayout(row)
-        self.kinds.button(SORTED).setChecked(True)
+        self.kinds.button(self.offered[0]).setChecked(True)
         self.kinds.idToggled.connect(lambda *_: self.refresh())
         self.scope.currentIndexChanged.connect(lambda *_: self.refresh())
         return page
@@ -214,14 +266,29 @@ class SaveDialog(QDialog):
             self.frames[kind].inside.addWidget(self.extra)  # the same two questions for both
         self.extra.setVisible(kind in (PRIVATE, VOLUMES))
         self.about.setVisible(bool(series) and bool(self.tables.menu().actions()))
-        self.how.setVisible(kind == SPLIT)
+        if kind in (SPLIT, NNUNET):
+            self.frames[kind].inside.addWidget(self.how)
+        self.how.setVisible(kind == SPLIT or (kind == NNUNET and self.spread.count() > 1))
+        for part in (self.once_or_rounds, self.rounds):
+            part.setVisible(kind == SPLIT)
+        self.kinds_used.setVisible(kind == NNUNET and bool(self.images.menu().actions()))
         for widget in (self.research, self.research_text):
             widget.setVisible(bool(series) and kind == PRIVATE)
         size = sum(s.size for s in series) + sum(p.size for p in photos)
-        self.amount.setText("" if kind in (TABLE, SPLIT, VOLUMES) else human_size(size))
+        self.amount.setText("" if kind in (TABLE, SPLIT, VOLUMES, NNUNET) else human_size(size))
         self.go.setText(KINDS[kind].action)
-        self.go.setEnabled(bool(series or (photos and kind != VOLUMES)))
+        self.go.setEnabled(bool(self.used_images()) if kind == NNUNET else bool(series or (photos and kind != VOLUMES)))
         QTimer.singleShot(0, self.fit)
+
+    def used_images(self) -> list[str]:
+        return [a.data() for a in self.images.menu().actions() if a.isChecked()]
+
+    def say_images(self) -> None:
+        used = self.used_images()
+        there = bool(self.images.menu().actions())
+        self.images.setText(", ".join(used).replace("&", "&&") or ("none chosen" if there else "no segmentation lies on a scan here"))
+        if hasattr(self, "go"):
+            self.refresh()
 
     def added(self) -> list[str]:
         return [a.data() for a in self.tables.menu().actions() if a.isChecked()]
@@ -250,14 +317,19 @@ class SaveDialog(QDialog):
         kind = self.kinds.checkedId()
         _, series, photos = self.scopes[self.scope.currentIndex()]
         what = (self.library, series, photos, parent)
+        even = [name] if (name := self.spread.currentData()) else []
+        if even == self.split.get("even", [])[:1]:
+            even = self.split.get("even", [])  # the command line can spread more than one
+        seed = self.split.get("seed", 0)
         if kind == SPLIT:
-            self.work = Work(
-                save_split,
-                *what,
-                pictures=self.pictures,
-                even=[name] if (name := self.spread.currentData()) else [],
-                folds=self.rounds.currentData(),
-            )
+            how: dict[str, Any] = {"folds": self.rounds.currentData()}
+            if self.rounds.currentData() == AS_BEFORE:
+                how = {k: v for k, v in self.split.items() if k in ("folds", "shares")}
+            now = self.scope.currentIndex()
+            recipe = self.recipes[now] if now < len(self.recipes) else None
+            self.work = Work(save_split, *what, pictures=self.pictures, recipe=recipe, even=even, seed=seed, **how)
+        elif kind == NNUNET:
+            self.work = Work(save_nnunet, *what, images=self.used_images(), even=even, seed=seed)
         elif kind in (PRIVATE, VOLUMES):
             options = Options(
                 research=kind == VOLUMES or self.research.isChecked(), hide_faces=self.faces.isChecked(), facts=tuple(self.added())

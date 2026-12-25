@@ -4,19 +4,25 @@ from __future__ import annotations
 
 import os
 
+from dataclasses import dataclass
+
 from PySide6.QtCore import QAbstractListModel, QAbstractTableModel, QModelIndex, QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPixmap
-from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QListView, QStyle, QStyledItemDelegate, QTableView
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPixmap
+from PySide6.QtWidgets import QAbstractItemView, QApplication, QHeaderView, QListView, QStyle, QStyledItemDelegate, QTableView
 
 from scantidy.check.library import brief
+from scantidy.fields import Fact
 from scantidy.gui import theme
 from scantidy.gui.pixels import Loader, load_photo
 from scantidy.gui.strip import paint_strip
-from scantidy.model import PROBLEM, Photo, Series
+from scantidy.model import PROBLEM, Finding, Library, Photo, Series
+from scantidy.people import holdings, main_columns
+from scantidy.read.tables import main_facts
 
 COLUMNS = ["Patient", "Date", "Kind", "Series", "Slices", "What to look at"]
 WIDTHS = (98, 96, 108, 132, 116)
 PATIENT, DATE = 0, 1
+ROOM, OTHER = 400, "More"  # width of all columns with ticks
 WIDEST = 190  # for long patient IDs; still longer ones are shortened in the middle, because they differ at the end
 SLICES, REMARKS = 4, 5
 
@@ -126,9 +132,184 @@ class SeriesTable(QTableView):
         longest = max((self.fontMetrics().horizontalAdvance(p) for p in {s.patient for s in series}), default=0)
         self.setColumnWidth(PATIENT, max(WIDTHS[PATIENT], min(longest + 26, WIDEST)))
         self.setColumnHidden(DATE, not any(s.date for s in series))
+        self.setColumnHidden(REMARKS, not any(s.findings for s in series))
+        last = SLICES if self.isColumnHidden(REMARKS) else REMARKS
+        for column in (SLICES, REMARKS):
+            mode = QHeaderView.ResizeMode.Stretch if column == last else QHeaderView.ResizeMode.Interactive
+            self.horizontalHeader().setSectionResizeMode(column, mode)
+        if last == REMARKS:
+            self.setColumnWidth(SLICES, WIDTHS[SLICES])
 
     def chosen(self) -> list[Series]:
         return [self.rows.rows[i.row()] for i in self.selectionModel().selectedRows()]
+
+
+@dataclass
+class Person:
+    """One row: a patient, or all scans that do not say whose they are."""
+
+    name: str
+    series: list[Series]  # those the filters leave
+    has: dict[str, list[Series]]
+    facts: list[str]
+
+    def series_in(self, column: str) -> Series:
+        """What to show for a click into this column."""
+        return next(iter(self.has.get(column, [])), None) or next((s for s in self.series if s.masks), self.series[0])
+
+
+class PeopleModel(QAbstractTableModel):
+    """Patients from top to bottom, kinds of images from left to right. A gap is a missing image."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.library = Library("")
+        self.kinds: list[str] = []
+        self.rest: list[str] = []  # kinds without a column of their own
+        self.facts: list[Fact] = []
+        self.rows: list[Person] = []
+
+    def show_library(self, library: Library) -> None:
+        self.beginResetModel()
+        self.library, self.rows = library, []
+        self.facts = main_facts(library, most=2)
+        everything = holdings(library).columns
+        most = next((n for n in range(len(everything), 3, -1) if sum(map(self.width, main_columns(library, n))) <= ROOM), 3)
+        self.kinds = main_columns(library, most)
+        self.rest = sorted({*holdings(library).column.values()} - {*self.kinds})
+        self.kinds += [OTHER] if self.rest else []
+        self.endResetModel()
+
+    def show(self, series: list[Series]) -> None:
+        self.beginResetModel()
+        has = holdings(self.library)
+        people: dict[str, list[Series]] = {}
+        for s in series:
+            people.setdefault(self.library.person(s), []).append(s)
+        self.rows = []
+        for name, own in people.items():
+            known = [", ".join(f.about(name)) for f in self.facts]
+            kinds = dict(has.of.get(name.casefold(), {}))
+            if not name:  # scans without a patient have only what the list shows
+                for s in own:
+                    kinds.setdefault(has.column[id(s)], []).append(s)
+            if rest := [s for kind in self.rest for s in kinds.get(kind, [])]:
+                kinds[OTHER] = rest
+            self.rows.append(Person(name, own, kinds, known))
+        self.rows.sort(key=lambda p: (not p.name, p.name.casefold()))
+        self.endResetModel()
+
+    @staticmethod
+    def width(text: str) -> int:
+        return QFontMetrics(QApplication.font()).horizontalAdvance(text) + 26
+
+    @property
+    def heads(self) -> list[str]:
+        return ["Patient", *self.kinds, *(f.title for f in self.facts), "What to look at"]
+
+    def rowCount(self, parent=QModelIndex()) -> int:
+        return 0 if parent.isValid() else len(self.rows)
+
+    def columnCount(self, parent=QModelIndex()) -> int:
+        return len(self.heads)
+
+    def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
+        if orientation == Qt.Orientation.Horizontal and role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
+            return self.heads[section]
+        return None
+
+    def is_kind(self, column: int) -> bool:
+        return 1 <= column <= len(self.kinds)
+
+    def text(self, person: Person, column: int) -> str:
+        if column == 0:
+            return person.name or "No ID"
+        if self.is_kind(column):
+            count = len(person.has.get(self.kinds[column - 1], []))
+            return "–" if not count else "✓" if count == 1 else f"{count}"
+        if column < len(self.heads) - 1:
+            return person.facts[column - 1 - len(self.kinds)] or "–"
+        return remarks([f for s in person.series for f in s.findings])
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        person, column = self.rows[index.row()], index.column()
+        text = self.text(person, column)
+        if role == Qt.ItemDataRole.DisplayRole:
+            return text
+        if role == Qt.ItemDataRole.ToolTipRole:
+            if self.is_kind(column):
+                if self.kinds[column - 1] == OTHER:
+                    return ", ".join(k for k in self.rest if k in person.has) or "Nothing else"
+                return f"No {self.kinds[column - 1]}" if text == "–" else f"Show the {self.kinds[column - 1]}"
+            return "\n".join(dict.fromkeys(f.text for s in person.series for f in s.findings)) if column == len(self.heads) - 1 else text
+        if role == Qt.ItemDataRole.TextAlignmentRole and self.is_kind(column):
+            return Qt.AlignmentFlag.AlignCenter
+        if role == Qt.ItemDataRole.ForegroundRole:
+            t = theme.current()
+            if text == "–":
+                return QColor(t.quiet)
+            if column == len(self.heads) - 1 and text:
+                return QColor(t.problem if any(f.level == PROBLEM for s in person.series for f in s.findings) else t.note)
+        return None
+
+    def sort(self, column: int, order=Qt.SortOrder.AscendingOrder) -> None:
+        self.layoutAboutToBeChanged.emit()
+        if 0 <= column < len(self.heads):
+            self.rows.sort(
+                key=lambda p: ("" if self.text(p, column) == "–" else self.text(p, column)).casefold(),
+                reverse=order == Qt.SortOrder.DescendingOrder,
+            )
+        self.layoutChanged.emit()
+
+
+class PeopleTable(QTableView):
+    """A click on a tick shows that image."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rows = PeopleModel()
+        self.setModel(self.rows)
+        self.setItemDelegateForColumn(PATIENT, IdDelegate(self))
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.setShowGrid(False)
+        self.setWordWrap(False)
+        self.setSortingEnabled(True)
+        self.verticalHeader().hide()
+        self.verticalHeader().setDefaultSectionSize(34)
+        header = self.horizontalHeader()
+        header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        header.setHighlightSections(False)
+        header.setStretchLastSection(True)
+        self.setAccessibleName("Patients")
+
+    def show_library(self, library: Library) -> None:
+        self.rows.show_library(library)
+        measure = self.fontMetrics()
+        longest = max((measure.horizontalAdvance(library.person(s)) for s in library.series), default=0)
+        self.setColumnWidth(PATIENT, max(WIDTHS[PATIENT], min(longest + 26, WIDEST)))
+        for column, head in enumerate(self.rows.heads[1:-1], 1):
+            said = self.rows.facts[column - 1 - len(self.rows.kinds)].groups() if not self.rows.is_kind(column) else []
+            room = max(measure.horizontalAdvance(t) for t in [head, *said[:12]])
+            self.setColumnWidth(column, min(room + 26, WIDEST))
+        self.setColumnHidden(len(self.rows.heads) - 1, not any(s.findings for s in library.series))
+
+    def chosen(self) -> list[Series]:
+        return [s for i in self.selectionModel().selectedRows() for s in self.rows.rows[i.row()].series]
+
+    def shown_series(self) -> Series | None:
+        index = self.currentIndex()
+        if not index.isValid() or index.row() >= len(self.rows.rows):
+            return None
+        column = index.column()
+        return self.rows.rows[index.row()].series_in(self.rows.kinds[column - 1] if self.rows.is_kind(column) else "")
+
+
+def remarks(findings: list[Finding]) -> str:
+    """The first one, and how many more."""
+    findings = sorted({f.code: f for f in findings}.values(), key=lambda f: f.level != PROBLEM)
+    return (brief(findings[0]) + (f", and {len(findings) - 1} more" if len(findings) > 1 else "")) if findings else ""
 
 
 class PhotoModel(QAbstractListModel):

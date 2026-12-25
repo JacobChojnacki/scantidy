@@ -81,6 +81,26 @@ same X-ray. Whoever splits that collection by patient ID alone tests on images t
 
 What does not work: recognising that two *different* slices come from the same person. That needs a patient ID or a table.
 
+## Images that do not fit their name
+
+243 brain tumour patients with FLAIR, T1, T1ce and T2 (TCGA in BraTS 2021), altered on purpose. The limits were set on the same patients, so
+expect less on other data.
+
+| | Found |
+| --- | --- |
+| Two sequences of a patient swapped (150 images) | 146, with 0 to 2 false hints |
+| Turned, or blank in the middle | all |
+| Cut off by a third | 67 to 100 % |
+| Noise | 0 to 15 %, so do not count on it |
+
+Left as they are, two patients were reported. In BraTS2021_01727, vessels are bright in “t1” and not in “t1ce”, as if the two were swapped. In
+BraTS2021_01694, the images show 63 mm of the brain, where 21 others show 128 to 146 mm.
+
+## Folder for nnU-Net
+
+`verify_dataset_integrity` of nnU-Net 2.9.2 found nothing wrong with 32 cases made from radiotherapy contours (SlicerRtData). No model was
+trained with it here.
+
 ## Wrong labels
 
 With 5 % of the labels of 3,264 brain images swapped, 73 % of them were found, and 63 % of what was reported was wrong indeed (version 1.2).

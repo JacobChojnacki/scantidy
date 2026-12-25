@@ -51,7 +51,7 @@ def read_facts(library: Library, files: dict[str, tuple[int, int]]) -> list[Fact
         return []
     for path in table_files(files):
         source = os.path.relpath(path, library.root).replace(os.sep, "/")
-        for title, values, most in facts_in(*open_table(path), names):
+        for title, values, most, group in facts_in(*open_table(path), names):
             if not worth_choosing(values, len(set(names.values())), most):
                 continue
             known = found.get(title.casefold())
@@ -62,12 +62,14 @@ def read_facts(library: Library, files: dict[str, tuple[int, int]]) -> list[Fact
                 found[known.title.casefold()] = known
             words = {v for said in values.values() for v in said}
             numbers = sum(bool(re.match(r"-?\d+(\.\d+)?( [a-z]|$)", v)) for v in words) >= 0.9 * len(words)
-            found[title.casefold()] = Fact(title, title, "DS" if numbers else "LO", values, source=source, who=library.person)
+            found[title.casefold()] = Fact(title, title, "DS" if numbers else "LO", values, source=source, group=group, who=library.person)
     return sorted(found.values(), key=lambda f: f.source)
 
 
-def facts_in(head: list[str], columns: list[list[str]], names: dict[str, str]) -> Iterator[tuple[str, dict[str, tuple[str, ...]], int]]:
-    """(name of the fact, person -> values, how many different words it may have)"""
+def facts_in(
+    head: list[str], columns: list[list[str]], names: dict[str, str]
+) -> Iterator[tuple[str, dict[str, tuple[str, ...]], int, str]]:
+    """(name of the fact, person -> values, how many different words it may have, group in the table)"""
     who = patient_column(head, columns, names)
     if who is None:
         return
@@ -78,17 +80,19 @@ def facts_in(head: list[str], columns: list[list[str]], names: dict[str, str]) -
         kinds = [""] * len(people) if group is None else columns[group]
         several = Counter(n.casefold() for n, _ in {(n, k) for n, k in zip(columns[name], kinds)})
         rows: dict[str, tuple[list[str], list[str]]] = defaultdict(lambda: ([], []))
+        group_of: dict[str, str] = {}
         for person, title, kind, said in zip(people, columns[name], kinds, columns[value]):
             title = f"{title} ({kind.lower()})" if several[title.casefold()] > 1 and kind else title
+            group_of.setdefault(title, kind)
             rows[title][0].append(person)
             rows[title][1].append(said)
         for title, (whose, values) in rows.items():
             if title:
-                yield title, by_person(whose, values), MOST_NAMED
+                yield title, by_person(whose, values), MOST_NAMED, group_of[title]
         return
     for c, title in enumerate(head):
         if c != who and title and not is_ids(columns[c], names):
-            yield title.replace("_", " "), by_person(people, columns[c]), MOST
+            yield title.replace("_", " "), by_person(people, columns[c]), MOST, ""
 
 
 def patient_column(head: list[str], columns: list[list[str]], names: dict[str, str]) -> int | None:
