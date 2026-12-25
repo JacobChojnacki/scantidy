@@ -1,4 +1,4 @@
-# Apps for people without Python. Download them from the run, under "Artifacts".
+# Apps for people without Python. A tag such as v2.0.0 publishes them as a release.
 name: app
 
 on:
@@ -35,3 +35,19 @@ jobs:
           name: ${{ matrix.name }}
           path: ${{ runner.os == 'macOS' && 'clapeg-mac.zip' || 'dist/clapeg' }}
           retention-days: 30
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: apps }
+      - run: cd apps/clapeg-windows && zip -qr ../../clapeg-windows.zip . && mv ../clapeg-mac/clapeg-mac.zip ../..
+      - run: gh release create "$GITHUB_REF_NAME" clapeg-mac.zip clapeg-windows.zip --title "clapeg ${GITHUB_REF_NAME#v}" --notes-file docs/release.md --verify-tag

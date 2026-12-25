@@ -18,8 +18,8 @@ cd clapeg
 uv run clapeg
 ```
 
-uv brings the right Python and everything else. An app that needs no uv is built by the workflow **app** (Actions, *Run workflow*).
-It is not signed, so macOS and Windows warn when it is opened for the first time.
+uv brings the right Python and everything else. Apps for Mac (Apple silicon) and Windows that need no uv are under
+[Releases](https://github.com/JacobChojnacki/clapeg/releases). They are not signed, so the system warns when they are first opened.
 
 ## What it opens
 
