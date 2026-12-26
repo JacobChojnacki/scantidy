@@ -72,9 +72,14 @@ def parser() -> argparse.ArgumentParser:
     share.add_argument("--research", action="store_true", help="keep sex, age, size, weight, series names and shifted dates")
     share.add_argument("--project", default="default", help="give patients other codes than in other projects")
     share.add_argument("--keep-faces", action="store_true", help="do not remove faces from head scans and photos")
-    volumes = add("volumes", "Save scans as NIfTI, with their segmentations on the same grid", "folder that will contain the volumes")
+    volumes = add(
+        "volumes",
+        "Save each scan as one file (NIfTI, NRRD, MetaImage, NumPy), with its segmentations",
+        "folder that will contain the volumes",
+    )
     volumes.add_argument("--project", default="default", help="give patients other codes than in other projects")
     volumes.add_argument("--keep-faces", action="store_true", help="do not remove faces from head scans")
+    volumes.add_argument("--format", default="nii.gz", metavar="FORMAT", help="nii.gz (default), nii, nrrd, mha or npz")
     for command in (share, volumes):
         command.add_argument(
             "--add",
@@ -260,8 +265,8 @@ def command_line(options: argparse.Namespace) -> int:
 
         volumes = options.command == "volumes"
         chosen = Options(volumes or options.research, options.project, not options.keep_faces, tuple(options.add))
-        save = save_volumes if volumes else save_without_details
-        result = save(library, series, photos, options.to, chosen, show_progress)
+        what = (library, series, photos, options.to, chosen, show_progress)
+        result = save_volumes(*what, ending=options.format) if volumes else save_without_details(*what)
     print(f"{plural(result.saved, 'file')} saved in {result.folder}")
     for text in result.changed:
         print(text)

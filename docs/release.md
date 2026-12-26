@@ -9,6 +9,9 @@ The apps are not signed, so macOS and Windows warn when they are opened for the 
 - Mac: try to open it, then go to *System Settings*, *Privacy & Security*, and click *Open Anyway*
 - Windows: click *More info*, then *Run anyway*
 
+**New in 2.2**
+- Scans and segmentations can be saved as NIfTI, NRRD (for 3D Slicer, with the names of the structures), MetaImage (for ITK) or NumPy
+
 **New in 2.1**
 - Divide by any DICOM field, column of a table, folder or hospital in the patient ID: keep whole groups together, choose who is the test, test on the newest, or test each group in turn
 - Spread several things evenly at once, also numbers such as age

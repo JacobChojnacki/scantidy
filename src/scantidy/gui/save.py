@@ -40,6 +40,8 @@ from scantidy.learn.split import save_split
 from scantidy.model import Library, Photo, Series, human_size, plural
 from scantidy.read.tables import main_facts
 from scantidy.save.files import Result, new_folder
+from scantidy.save.formats import FORMATS
+from scantidy.save.formats import USUAL as USUAL_FORMAT
 from scantidy.save.nnunet import USUAL, cases_of, save_nnunet, usual_images
 from scantidy.save.private import save_without_details
 from scantidy.save.sorted import save_sorted
@@ -70,7 +72,7 @@ KINDS = [
     ),
     Kind(
         "Volumes for research",
-        "To train or measure. Each scan as one NIfTI file, segmentations on the same grid, patients as codes.",
+        "To train or measure. Each scan as one file, segmentations on the same grid, patients as codes.",
         "Save volumes",
         "Building volume",
     ),
@@ -213,6 +215,22 @@ class SaveDialog(QDialog):
         self.about.setToolTip("Writes what a table in the folder says about the patients to patients.csv, under their codes")
         inside.addWidget(self.about)
 
+        self.format = DropDown()
+        self.format.setAccessibleName("Format")
+        for ending, one in FORMATS.items():
+            self.format.addItem(one.title, ending)
+        self.format.setCurrentIndex(max(0, self.format.findData(QSettings().value("volume_format", USUAL_FORMAT))))
+        self.format_text = label("", "quiet")
+        self.format.currentIndexChanged.connect(self.say_format)
+        self.file_kind = QWidget()
+        chosen = QHBoxLayout(self.file_kind)
+        chosen.setContentsMargins(26, 6, 0, 0)
+        chosen.addWidget(label("Format", wrap=False))
+        chosen.addWidget(self.format)
+        chosen.addWidget(self.format_text, 1)
+        self.frames[VOLUMES].inside.addWidget(self.file_kind)
+        self.say_format()
+
         self.images = MenuButton("")
         images = StayingMenu(self.images)
         cases = cases_of(self.library, self.library.series) if NNUNET in self.offered else []
@@ -287,6 +305,7 @@ class SaveDialog(QDialog):
         if kind in (PRIVATE, VOLUMES):
             self.frames[kind].inside.addWidget(self.extra)  # the same two questions for both
         self.extra.setVisible(kind in (PRIVATE, VOLUMES))
+        self.file_kind.setVisible(kind == VOLUMES)
         self.about.setVisible(bool(series) and bool(self.tables.menu().actions()))
         for number, ways in self.ways.items():
             ways.setVisible(number == kind)
@@ -365,6 +384,9 @@ class SaveDialog(QDialog):
             self.error.hide()
         return bool(chosen)
 
+    def say_format(self, *_) -> None:
+        self.format_text.setText(FORMATS[self.format.currentData()].text)
+
     def start(self) -> None:
         """The place is in sight, so nobody is asked for it again."""
         if os.path.isdir(self.place) or self.change_place():
@@ -384,7 +406,11 @@ class SaveDialog(QDialog):
             options = Options(
                 research=kind == VOLUMES or self.research.isChecked(), hide_faces=self.faces.isChecked(), facts=tuple(self.added())
             )
-            self.work = Work(save_without_details if kind == PRIVATE else save_volumes, *what, options=options)
+            if kind == VOLUMES:
+                QSettings().setValue("volume_format", self.format.currentData())
+                self.work = Work(save_volumes, *what, options=options, ending=self.format.currentData())
+            else:
+                self.work = Work(save_without_details, *what, options=options)
         else:
             self.work = Work(save_sorted if kind == SORTED else save_table, *what)
         self.work.progress.connect(self.show_progress)
@@ -506,7 +532,8 @@ class SaveDialog(QDialog):
         )
         self.advice.setVisible(kind in (PRIVATE, VOLUMES))
         self.show_links.setVisible(result.link_table is not None)
-        self.look.setVisible(kind in (PRIVATE, VOLUMES) and result.saved > 0)
+        seen = kind == PRIVATE or (kind == VOLUMES and self.format.currentData() != ".npz")
+        self.look.setVisible(seen and result.saved > 0)
         self.pages.setCurrentIndex(2)
 
     def show_parts(self, result: Result) -> None:

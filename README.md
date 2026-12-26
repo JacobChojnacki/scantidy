@@ -59,7 +59,7 @@ example, a CT and a radiation dose. A *recipe* keeps your choice as a small file
 | Prepare for training | |
 | --- | --- |
 | **Split** | Training, validation and test. A patient is never in two parts, also when scans and slides use different numbers. By chance, by hospital, by scanner, by date or by any DICOM field, once or in rounds. You see the numbers before you save |
-| **Volumes for research** | One NIfTI file per scan, masks on the same grid, and age or diagnosis from your table if you want |
+| **Volumes for research** | One file per scan (NIfTI, NRRD, MetaImage or NumPy), masks on the same grid, and age or diagnosis from your table if you want |
 | **Folder for nnU-Net** | Images, segmentations, `dataset.json` and 5 rounds, ready to plan and train |
 
 ![The split: test on two manufacturers, train on the rest, with the numbers of patients](docs/split.png)

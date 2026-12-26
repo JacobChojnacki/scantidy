@@ -96,8 +96,18 @@ name and IDs in what is left. Writing in ultrasound and screenshots is blacked o
 removed from head scans, and the skin contour that would show it is held back. Slides lose label, dates and serial numbers, while the
 tissue stays bit for bit. Whatever cannot be cleaned reliably is held back, with the reason. *Look through the copy* opens the result.
 
-**Volumes for research.** Each scan as one NIfTI file, its segmentations on the same grid with a `labels` JSON, one table of all
-volumes and one of all structures. Scans with missing or uneven slices are refused, because a NIfTI file would hide the gap.
+**Volumes for research.** Each scan as one file, its segmentations on the same grid with a `labels` JSON, one table of all volumes and one
+of all structures. Scans with missing or uneven slices are refused, because one file would hide the gap.
+
+| `--format` | For |
+| --- | --- |
+| `nii.gz` (default), `nii` | nnU-Net, MONAI and most research tools |
+| `nrrd` | 3D Slicer. Segmentations are `.seg.nrrd`, with the names of the structures inside |
+| `mha` | ITK, SimpleITK, elastix |
+| `npz` | your own Python code: `voxels` (x, y, z), `affine` (as in nibabel) and `spacing` |
+
+Values and place are the same in all of them. NRRD and MetaImage cannot store slices of a tilted CT gantry, so these are held back with the
+reason. NIfTI can, but ITK does not open such a file. Time points are the fourth axis.
 
 **Split.** One patient, one study and the same image, also turned, mirrored, cropped or saved again, always stay in one part. Patients
 who have several kinds of images, such as MR and slides, are spread evenly over the parts. `patients.csv` has one row per patient and one
@@ -165,7 +175,7 @@ scantidy fields  FOLDER                 list the DICOM fields and columns of tab
 scantidy table   FOLDER OUT.csv         one row per series (--patients, --structures, --images, --photos, --statistics)
 scantidy copy    FOLDER TO              sorted copy
 scantidy share   FOLDER TO              copy without patient details (--research, --keep-faces, --add COLUMN)
-scantidy volumes FOLDER TO              NIfTI volumes with segmentations (--keep-faces, --add COLUMN)
+scantidy volumes FOLDER TO              one file per scan, with segmentations (--format nii.gz, nii, nrrd, mha or npz, --keep-faces, --add COLUMN)
 scantidy split   FOLDER TO              leak-free split (--groups, --test, --last, --each, --shares, --folds, --hold, --even, --seed, --keep, --patients, --photos)
 scantidy shortcuts FOLDER               what tells the answer without the images (--fact); exit code 1 if anything does
 scantidy skip    FOLDER PATIENT ...     leave patients out from now on (--because, --undo)

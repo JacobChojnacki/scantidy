@@ -478,6 +478,14 @@ def test_what_is_known_about_a_patient_is_shown(opened, make_scan, tmp_path):
     assert dialog.about.isVisible() and dialog.tables.text() == "nothing"
     dialog.tables.menu().actions()[0].trigger()
     assert dialog.tables.text() == "IDH" and dialog.added() == ["IDH"]
+    assert dialog.format.isVisible() and dialog.format.currentData() == ".nii.gz"
+    dialog.format.setCurrentIndex(dialog.format.findData(".nrrd"))
+    assert "3D Slicer" in dialog.format_text.text()
+    dialog.save_to(str(tmp_path / "out"))
+    wait(lambda: dialog.pages.currentIndex() == 2)
+    again = SaveDialog(opened.found.library, opened.found.scopes(), opened, offered=TRAINING)
+    assert again.format.currentData() == ".nrrd"  # it is remembered
+    QSettings().remove("volume_format")
 
 
 def test_two_folders_are_compared(opened, make_scan, tmp_path):

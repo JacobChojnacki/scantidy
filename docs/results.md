@@ -28,6 +28,18 @@ Compared voxel by voxel, in patient space, with the reference files of dcm2niix 
 
 11 series were refused with a reason, mostly because slice positions are not stored in the standard place.
 
+## Other formats
+
+325 scans (CT, MR, with time points as well) and 123 segmentations of four of the collections, saved in all five formats with version 2.2.0
+and compared voxel by voxel:
+
+| | Files |
+| --- | --- |
+| Same values, and corners within 0.02 mm, in NIfTI, NRRD, MetaImage and NumPy | 414 |
+| Slices of a tilted CT gantry: NIfTI and NumPy only, held back in the others | 34 |
+
+The names of the structures in all 123 `.seg.nrrd` files were read back with slicerio, a library for files of 3D Slicer.
+
 ## Volumes of contours
 
 46 structures of 5 ml or more from radiotherapy plans, compared with the volume that the planning system had stored itself: the median

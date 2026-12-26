@@ -1,4 +1,4 @@
-"""Scans as NIfTI volumes, each with its segmentation on the same grid: what training code and nnU-Net expect.
+"""Each scan as one volume (NIfTI, NRRD, MetaImage or NumPy), with its segmentation on the same grid: what training code expects.
 
 Patients get codes, as in the copy without patient details, and nothing from the original header is written.
 """
@@ -19,15 +19,15 @@ import numpy as np
 from scantidy.clean.codes import Coder
 from scantidy.clean.header import Options
 from scantidy.clean.heads import Alignment, align_head
-from scantidy.clean.volumes import face_region, pack
+from scantidy.clean.volumes import face_region
 from scantidy.clean.words import safe_description
 from scantidy.model import Library, Photo, Series, plural
 from scantidy.read.build import Volume, build
 from scantidy.read.labels import structures_of
 from scantidy.read.masks import load_mask, stack_layers
-from scantidy.read.nifti import make_nifti
 from scantidy.read.volumes import load_volume
 from scantidy.save.files import Result, check_target, finish, never, new_folder, nothing
+from scantidy.save.formats import USUAL, read_format, write_volume
 from scantidy.save.private import is_head
 from scantidy.save.tables import facts_to_share, save_fact_table, write_csv
 from scantidy.save.workers import in_workers
@@ -43,11 +43,11 @@ SCANS = ("CT", "MR", "PT", "NM", "RTDOSE")
 
 def save_volumes(
     library: Library, series: list[Series], photos: list[Photo], parent: str | os.PathLike, options: Options | None = None,
-    progress: Progress = nothing, stop: Callable[[], bool] = never,
+    progress: Progress = nothing, stop: Callable[[], bool] = never, ending: str = USUAL,
 ) -> Result:  # fmt: skip
     from scantidy.save.private import remember_person, save_link_table
 
-    options = options or Options()
+    ending, options = read_format(ending), options or Options()
     check_target(library, parent, 2 * sum(s.size for s in series))
     coder = Coder.for_project(options.project)
     result = Result(new_folder(parent, f"scantidy volumes {date.today()}"))
@@ -71,7 +71,7 @@ def save_volumes(
         base = f"{code}/{numbers[code]:03d}_{name}"
         look_for_face = options.hide_faces and is_head(s) is not False
         masks = [m for m in s.masks if m.scan is s or not s.is_volume] if s.modality != "RTDOSE" else []
-        jobs.append((s, masks, str(work / base), look_for_face, is_head(s) is True))
+        jobs.append((s, masks, str(work / base), ending, look_for_face, is_head(s) is True))
         facts.append({"patient": code} | {k: s.get(v) for k, v in FACTS.items()})
 
     rows, structures, without_face, unclear = [], [], 0, 0
@@ -109,7 +109,7 @@ def save_volumes(
 
 def _save_one(job: tuple) -> tuple[list, list[str], str, str]:
     """Runs in a worker process: (saved files, notes, reason why nothing was saved, what was done with the face)."""
-    series, masks, base, look_for_face, sure = job
+    series, masks, base, ending, look_for_face, sure = job
     files: list = []
     notes: list[str] = []
     try:
@@ -131,11 +131,11 @@ def _save_one(job: tuple) -> tuple[list, list[str], str, str]:
                 face = face_region(voxels.shape[:3], volume.affine, alignment)
                 voxels = np.array(voxels)
                 voxels[face] = voxels[..., 0].min() if voxels.ndim > 3 else voxels.min()
-            target = Path(f"{base}{volume.suffix}.nii.gz")
-            files.append((_write(target, voxels, volume), voxels.shape, volume.zooms[:3], "scan", []))
+            target = write_volume(f"{base}{volume.suffix}", ending, voxels, volume)
+            files.append((str(target), voxels.shape, volume.zooms[:3], "scan", []))
             for number, mask in enumerate(masks, 1):
                 more = f"_{number}" if len(masks) > 1 else ""
-                files += _save_mask(mask, volume, face, f"{base}{volume.suffix}_mask{more}", notes)
+                files += _save_mask(mask, volume, face, f"{base}{volume.suffix}_mask{more}", ending, notes)
         return files, notes, "", head
     except ValueError as error:
         return files, notes, str(error), ""
@@ -157,7 +157,7 @@ def _find_head(volume: Volume) -> Alignment:
     return align_head(voxels.transpose(2, 1, 0), lps[:3, 3], spacing, (lps[:3, :3] / spacing).ravel())
 
 
-def _save_mask(mask: Series, volume: Volume, face: np.ndarray | None, base: str, notes: list[str]) -> list:
+def _save_mask(mask: Series, volume: Volume, face: np.ndarray | None, base: str, ending: str, notes: list[str]) -> list:
     names = {s.number: s.name for s in structures_of(mask.first)}
     loaded = load_mask(mask.first.path)
     layers = [v.transpose(2, 1, 0) for v in stack_layers(loaded, [volume.plane(k) for k in range(volume.voxels.shape[2])])]
@@ -173,16 +173,9 @@ def _save_mask(mask: Series, volume: Volume, face: np.ndarray | None, base: str,
         marked = [
             (int(n), safe_description(names.get(int(n), "")) or f"Label {n}", int(counts[n]) * ml) for n in np.flatnonzero(counts) if n
         ]
-        target = Path(f"{base}{f'_{number}' if len(layers) > 1 else ''}.nii.gz")
-        files.append((_write(target, layer, volume), layer.shape, volume.zooms[:3], "segmentation", marked))
+        own = f"{base}{f'_{number}' if len(layers) > 1 else ''}"
+        target = write_volume(own, ending, layer, volume, {n: name for n, name, _ in marked})
+        files.append((str(target), layer.shape, volume.zooms[:3], "segmentation", marked))
         labels = {"background": 0} | {name if [m[1] for m in marked].count(name) == 1 else f"{name} {n}": n for n, name, _ in marked}
-        target.with_name(target.name.removesuffix(".nii.gz") + ".json").write_text(
-            json.dumps({"labels": labels}, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
+        Path(f"{own}.json").write_text(json.dumps({"labels": labels}, indent=2, ensure_ascii=False), encoding="utf-8")
     return files
-
-
-def _write(target: Path, voxels: np.ndarray, volume: Volume) -> str:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(pack(make_nifti(voxels, volume.affine, volume.zooms), 2 if voxels.dtype == np.uint8 else 5))
-    return str(target)

@@ -43,6 +43,9 @@ for words in (
     ["table", source, folder / "t.csv"],
     ["share", source, out],
     ["volumes", source, out, "--keep-faces"],
+    ["volumes", source, out, "--keep-faces", "--format", "nrrd"],
+    ["volumes", source, out, "--keep-faces", "--format", "mha"],
+    ["volumes", source, out, "--keep-faces", "--format", "npz"],
     ["copy", source, out],
     ["split", cohort, out, "--test", "manufacturer=GE", "--folds", "2"],
 ):
@@ -52,6 +55,8 @@ for words in (
         sys.exit(f"{words[0]} failed")
 saved = [p for p in out.rglob("*") if p.is_file()]
 print(len(saved), "files saved")
+if missing := [e for e in (".nii.gz", ".seg.nrrd", ".mha", ".npz") if not any(p.name.endswith(e) for p in saved)]:
+    sys.exit(f"Not written: {missing}")
 licences = list(place.rglob("licenses/README.txt"))
 text = licences[0].read_text(encoding="utf-8") if licences else ""
 if "x265" not in text or not list(place.rglob("licenses/pillow_heif/LICENSES_bundled.txt")):
