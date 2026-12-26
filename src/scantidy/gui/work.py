@@ -8,7 +8,6 @@ from collections.abc import Callable
 
 from PySide6.QtCore import QThread, Signal
 
-
 RUNNING: set[Work] = set()  # a thread must not be thrown away while it still works, also when its window is gone
 
 
