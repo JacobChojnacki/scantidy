@@ -317,7 +317,6 @@ def remark_on_missing(titles: Sequence[str], cases: Sequence[Case]) -> list[str]
     for number, title in enumerate(titles):
         values = {c.spread[number] for c in cases} - {UNKNOWN}
         there = {part: {c.spread[number] for c in cases if c.part == part} for part in tested}
-        for value in sorted(values) if len(values) <= MOST_GROUPS else ():
-            if without := [part for part in tested if value not in there[part]]:
-                found.append(f"Nobody in {', '.join(without)} has {title}: {value}. The result there will say nothing about them.")
+        lack = {v: [part for part in tested if v not in there[part]] for v in sorted(values)} if len(values) <= MOST_GROUPS else {}
+        found += [f"Nobody in {', '.join(w)} has {title}: {v}. The result there will say nothing about them." for v, w in lack.items() if w]
     return found
