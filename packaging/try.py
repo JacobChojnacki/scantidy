@@ -39,4 +39,8 @@ for words in (
         sys.exit(f"{words[0]} failed")
 saved = [p for p in out.rglob("*") if p.is_file()]
 print(len(saved), "files saved")
+licences = list(place.rglob("licenses/README.txt"))
+text = licences[0].read_text(encoding="utf-8") if licences else ""
+if "x265" not in text or not list(place.rglob("licenses/pillow_heif/LICENSES_bundled.txt")):
+    sys.exit("The licences of the libraries are missing")
 sys.exit(0 if (folder / "t.csv").exists() and len(saved) >= 15 else "Too few files were saved")

@@ -204,4 +204,5 @@ uv run --group app pyinstaller packaging/scantidy.spec
 ```
 
 The code follows the way of a file: `read` it, `check` it, `clean` it, `save` it, `learn` from it. `gui` only shows.
-Models and their licences: [src/scantidy/models](../src/scantidy/models/README.md). The HEIC library in the app contains x265 (GPL).
+Models and their licences: [src/scantidy/models](../src/scantidy/models/README.md). The HEIC library in the app contains x265 (GPL), so
+the finished app may be passed on only under the terms of the GPL. The code itself is Apache 2.0.

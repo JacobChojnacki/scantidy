@@ -5,7 +5,9 @@ Everything runs on your computer, and the original is only ever read.
 - `scantidy-mac.zip`: Mac with Apple silicon, macOS 14 or newer
 - `scantidy-windows.zip`: Windows. Unpack it and start `scantidy.exe`
 
-The apps are not signed, so macOS and Windows warn when they are opened for the first time.
+The apps are not signed, so macOS and Windows warn when they are opened for the first time. Allow it once:
+- Mac: try to open it, then go to *System Settings*, *Privacy & Security*, and click *Open Anyway*
+- Windows: click *More info*, then *Run anyway*
 
 **New in 2.0**
 - Segmentations (DICOM SEG, radiotherapy contours, label volumes), drawn on their scan and measured in ml
@@ -25,3 +27,6 @@ The apps are not signed, so macOS and Windows warn when they are opened for the 
 - A new window: it starts with what is wrong and why it matters, explains every problem, works with the keyboard, and has a large view with zoom, a ruler and CT windows
 
 How well it works, and where it fails: `docs/results.md`. Look through the images before you share them. scantidy is not a medical device.
+
+The code is under the Apache License 2.0. The finished apps also contain other libraries, among them Qt (LGPL) and x265 (GPL); their licences and
+the places of their source code are in the folder `licenses` inside the app.

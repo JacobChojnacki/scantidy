@@ -1,5 +1,6 @@
 # Builds an app that needs no Python: uv run --group app pyinstaller packaging/scantidy.spec
 import sys
+from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
@@ -12,6 +13,11 @@ for name in ("pylibjpeg", "pylibjpeg-openjpeg", "pyjpegls", "pydicom"):
         data += copy_metadata(name)  # pydicom finds its decoders by their package data
     except Exception:
         pass
+
+sys.path.insert(0, SPECPATH)
+from licences import collect
+
+data.append((str(collect(Path(ROOT), Path(workpath) / "licenses")), "licenses"))
 
 work = Analysis(
     [SPECPATH + "/start.py"], pathex=[ROOT + "/src"], hiddenimports=hidden, datas=data,
