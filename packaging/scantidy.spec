@@ -5,6 +5,7 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
 ROOT = SPECPATH + "/.."
+VERSION = Path(ROOT, "src/scantidy/__init__.py").read_text(encoding="utf-8").split('__version__ = "')[1].split('"')[0]
 hidden = collect_submodules("scantidy") + collect_submodules("dicomanonymizer")
 hidden += ["gdcm", "openjpeg", "jpeg_ls", "libjpeg"] + [m for m in collect_submodules("imagecodecs") if "test" not in m]
 data = collect_data_files("scantidy") + collect_data_files("dicomanonymizer") + collect_data_files("pydicom", excludes=["**/data/test_files/**"])
@@ -27,6 +28,6 @@ program = EXE(PYZ(work.pure), work.scripts, exclude_binaries=True, name="scantid
 folder = COLLECT(program, work.binaries, work.datas, name="scantidy")
 if sys.platform == "darwin":
     app = BUNDLE(
-        folder, name="scantidy.app", icon=SPECPATH + "/scantidy.icns", bundle_identifier="io.github.jacobchojnacki.scantidy",
+        folder, name="scantidy.app", icon=SPECPATH + "/scantidy.icns", version=VERSION, bundle_identifier="io.github.jacobchojnacki.scantidy",
         info_plist={"NSHighResolutionCapable": True, "LSMinimumSystemVersion": "14.0"},
     )  # fmt: skip
