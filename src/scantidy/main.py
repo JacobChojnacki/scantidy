@@ -80,6 +80,7 @@ def parser() -> argparse.ArgumentParser:
     volumes.add_argument("--project", default="default", help="give patients other codes than in other projects")
     volumes.add_argument("--keep-faces", action="store_true", help="do not remove faces from head scans")
     volumes.add_argument("--format", default="nii.gz", metavar="FORMAT", help="nii.gz (default), nii, nrrd, mha or npz")
+    volumes.add_argument("--orientation", default="", metavar="AXES", help="order of the axes, e.g. RAS or LPS; without it, as scanned")
     for command in (share, volumes):
         command.add_argument(
             "--add",
@@ -266,7 +267,7 @@ def command_line(options: argparse.Namespace) -> int:
         volumes = options.command == "volumes"
         chosen = Options(volumes or options.research, options.project, not options.keep_faces, tuple(options.add))
         what = (library, series, photos, options.to, chosen, show_progress)
-        result = save_volumes(*what, ending=options.format) if volumes else save_without_details(*what)
+        result = save_volumes(*what, ending=options.format, orientation=options.orientation) if volumes else save_without_details(*what)
     print(f"{plural(result.saved, 'file')} saved in {result.folder}")
     for text in result.changed:
         print(text)

@@ -12,7 +12,7 @@ from scantidy.read.build import Volume
 from scantidy.read.labels import structures_of
 from scantidy.read.nifti import make_nifti
 from scantidy.read.volumes import load_volume, read_volume
-from scantidy.save.formats import FORMATS, read_format, write_volume
+from scantidy.save.formats import FORMATS, orientation_of, read_format, read_orientation, turned, write_volume
 from scantidy.save.volumes import save_volumes
 from scantidy.scan import scan
 
@@ -110,6 +110,77 @@ def test_time_points_stay(make_scan, tmp_path, ending):
     assert image.GetSize() == (128, 128, 4, 3) and np.allclose(image.GetSpacing()[2:], (2, 2))
 
 
+# ---- the order of the axes
+
+SLANTED = np.array([[0.1, -0.2, -2.4, 40], [0.74, 0.05, 0.3, -70], [-0.05, 0.72, -0.5, 9], [0, 0, 0, 1]])
+
+
+@pytest.mark.parametrize(
+    "affine", [TURNED, SLANTED, np.diag([-1.0, -1, 3, 1]), np.array([[0, 0, 2.0, 0], [1, 0, 0, 0], [0, -1, 0, 0], [0, 0, 0, 1]])]
+)
+@pytest.mark.parametrize("wanted", ["RAS", "LPS", "LIA", "SPR"])
+def test_every_voxel_stays_at_its_place(affine, wanted):
+    volume = volume_of(affine=affine)
+    voxels, after = turned(volume.voxels, volume, wanted)
+    assert orientation_of(after.affine) == wanted and sorted(after.zooms) == pytest.approx(sorted(volume.zooms))
+    back = np.linalg.inv(after.affine) @ affine
+    for i, j, k in np.ndindex(volume.voxels.shape):
+        a, b, c, _ = np.round(back @ (i, j, k, 1), 6).astype(int)
+        assert voxels[a, b, c] == volume.voxels[i, j, k]
+
+
+@pytest.mark.parametrize("wanted", ["RAS", "LPS"])
+@pytest.mark.parametrize("ending", FILES)
+def test_itk_turns_it_the_same_way(tmp_path, wanted, ending):
+    volume = volume_of(affine=TURNED)
+    before = sitk.ReadImage(str(write_volume(str(tmp_path / "a"), ending, volume.voxels, volume)))
+    voxels, after = turned(volume.voxels, volume, wanted)
+    ours, theirs = sitk.ReadImage(str(write_volume(str(tmp_path / "b"), ending, voxels, after))), sitk.DICOMOrient(before, wanted)
+    assert np.array_equal(sitk.GetArrayFromImage(ours), sitk.GetArrayFromImage(theirs))
+    for one, other in (
+        (ours.GetOrigin(), theirs.GetOrigin()),
+        (ours.GetDirection(), theirs.GetDirection()),
+        (ours.GetSpacing(), theirs.GetSpacing()),
+    ):
+        assert np.allclose(one, other, atol=1e-4)
+
+
+def test_it_is_optional(tmp_path):
+    volume = volume_of()
+    for wanted in ("", orientation_of(TURNED)):
+        voxels, after = turned(volume.voxels, volume, wanted)
+        assert voxels is volume.voxels and after is volume
+
+
+@pytest.mark.parametrize("ending", list(FORMATS))
+def test_scan_and_segmentation_turn_together(tmp_path, ending):
+    voxels, label = np.random.default_rng(0).integers(0, 99, (20, 22, 12), np.int16), np.zeros((20, 22, 12), np.uint8)
+    label[3:6, 4:9, 2:5] = 1
+    voxels[label > 0] = 500  # so that the segmentation can be told from the scan
+    folder = tmp_path / "in" / "case_01"
+    folder.mkdir(parents=True), (tmp_path / "out").mkdir()
+    (folder / "case_01_t1.nii").write_bytes(make_nifti(voxels, TURNED))
+    (folder / "case_01_seg.nii").write_bytes(make_nifti(label, TURNED))
+    library = scan(tmp_path / "in")
+    options = Options(research=True, hide_faces=False)
+    result = save_volumes(library, library.series, [], tmp_path / "out", options, ending=ending, orientation="ras")
+    found = {"mask" in p.name: p for p in result.folder.glob("*/*") if p.suffix != ".json"}
+    read = (lambda p: np.load(p)["voxels"]) if ending == ".npz" else (lambda p: load_volume(str(p))[0])
+    assert read(found[False]).shape == (12, 20, 22) and np.array_equal(read(found[True]) > 0, read(found[False]) == 500)
+    assert (result.folder / "volumes.csv").read_text("utf-8-sig").count(",RAS,") == 2
+
+
+@pytest.mark.parametrize("name, code", [("ras", "RAS"), (" LPS ", "LPS"), ("lia", "LIA"), ("", "")])
+def test_names_of_orientations(name, code):
+    assert read_orientation(name) == code
+
+
+@pytest.mark.parametrize("name", ["RRS", "RA", "XYZ", "RASS"])
+def test_what_is_no_orientation(name):
+    with pytest.raises(ValueError, match="no orientation"):
+        read_orientation(name)
+
+
 @pytest.mark.parametrize("name, ending", [("nrrd", ".nrrd"), (".NII.GZ", ".nii.gz"), ("NIfTI", ".nii.gz"), ("numpy", ".npz")])
 def test_names_of_formats(name, ending):
     assert read_format(name) == ending
@@ -119,8 +190,9 @@ def test_command_line(make_scan, tmp_path, capsys):
     for z in range(4):
         make_scan(f"{z}", z=2.0 * z, number=z + 1)
     (tmp_path / "out").mkdir()
-    assert main(["volumes", str(make_scan.folder), str(tmp_path / "out"), "--keep-faces", "--format", "mha"]) == 0
-    assert len(list(tmp_path.glob("out/*/*/*.mha"))) == 1
+    assert main(["volumes", str(make_scan.folder), str(tmp_path / "out"), "--keep-faces", "--format", "mha", "--orientation", "RAS"]) == 0
+    (saved,) = tmp_path.glob("out/*/*/*.mha")
+    assert orientation_of(load_volume(str(saved))[1].affine) == "RAS"
     assert main(["volumes", str(make_scan.folder), str(tmp_path / "out"), "--format", "gipl"]) == 2
     assert "There is: nii.gz, nii, nrrd" in capsys.readouterr().err
     assert len(list(tmp_path.glob("out/*"))) == 1

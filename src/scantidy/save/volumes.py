@@ -27,7 +27,7 @@ from scantidy.read.labels import structures_of
 from scantidy.read.masks import load_mask, stack_layers
 from scantidy.read.volumes import load_volume
 from scantidy.save.files import Result, check_target, finish, never, new_folder, nothing
-from scantidy.save.formats import USUAL, read_format, write_volume
+from scantidy.save.formats import AS_SCANNED, USUAL, orientation_of, read_format, read_orientation, turned, write_volume
 from scantidy.save.private import is_head
 from scantidy.save.tables import facts_to_share, save_fact_table, write_csv
 from scantidy.save.workers import in_workers
@@ -44,10 +44,11 @@ SCANS = ("CT", "MR", "PT", "NM", "RTDOSE")
 def save_volumes(
     library: Library, series: list[Series], photos: list[Photo], parent: str | os.PathLike, options: Options | None = None,
     progress: Progress = nothing, stop: Callable[[], bool] = never, ending: str = USUAL,
+    orientation: str = AS_SCANNED,
 ) -> Result:  # fmt: skip
     from scantidy.save.private import remember_person, save_link_table
 
-    ending, options = read_format(ending), options or Options()
+    ending, orientation, options = read_format(ending), read_orientation(orientation), options or Options()
     check_target(library, parent, 2 * sum(s.size for s in series))
     coder = Coder.for_project(options.project)
     result = Result(new_folder(parent, f"scantidy volumes {date.today()}"))
@@ -71,7 +72,7 @@ def save_volumes(
         base = f"{code}/{numbers[code]:03d}_{name}"
         look_for_face = options.hide_faces and is_head(s) is not False
         masks = [m for m in s.masks if m.scan is s or not s.is_volume] if s.modality != "RTDOSE" else []
-        jobs.append((s, masks, str(work / base), ending, look_for_face, is_head(s) is True))
+        jobs.append((s, masks, str(work / base), ending, orientation, look_for_face, is_head(s) is True))
         facts.append({"patient": code} | {k: s.get(v) for k, v in FACTS.items()})
 
     rows, structures, without_face, unclear = [], [], 0, 0
@@ -80,17 +81,17 @@ def save_volumes(
     ):
         if problem:
             result.held_back.append((s.first.path, problem))
-        for path, shape, spacing, kind, marked in files:
+        for path, shape, spacing, axes, kind, marked in files:
             file = Path(path).relative_to(work).as_posix()
             size = " x ".join(str(n) for n in shape)
-            rows.append([file, kind, known["patient"], size, " x ".join(f"{v:.3g}" for v in spacing), *list(known.values())[1:]])
+            rows.append([file, kind, known["patient"], size, " x ".join(f"{v:.3g}" for v in spacing), axes, *list(known.values())[1:]])
             structures += [[file, known["patient"], number, name, f"{ml:.3f}"] for number, name, ml in marked]
             result.saved += 1
         result.held_back += [(s.first.path, note) for note in notes]
         without_face, unclear = without_face + (head == "removed"), unclear + (head == "unclear")
         progress(done, len(jobs))
     result.stopped = stop() and len(rows) < len(jobs)
-    header = ["file", "kind", "patient", "size", "voxel size (mm)", *FACTS]
+    header = ["file", "kind", "patient", "size", "voxel size (mm)", "axes", *FACTS]
     write_csv(work / "volumes.csv", header, rows)
     if structures:
         write_csv(work / "structures.csv", ["file", "patient", "value", "structure", "volume (ml)"], structures)
@@ -109,7 +110,7 @@ def save_volumes(
 
 def _save_one(job: tuple) -> tuple[list, list[str], str, str]:
     """Runs in a worker process: (saved files, notes, reason why nothing was saved, what was done with the face)."""
-    series, masks, base, ending, look_for_face, sure = job
+    series, masks, base, ending, orientation, look_for_face, sure = job
     files: list = []
     notes: list[str] = []
     try:
@@ -131,11 +132,10 @@ def _save_one(job: tuple) -> tuple[list, list[str], str, str]:
                 face = face_region(voxels.shape[:3], volume.affine, alignment)
                 voxels = np.array(voxels)
                 voxels[face] = voxels[..., 0].min() if voxels.ndim > 3 else voxels.min()
-            target = write_volume(f"{base}{volume.suffix}", ending, voxels, volume)
-            files.append((str(target), voxels.shape, volume.zooms[:3], "scan", []))
+            files.append(_write(f"{base}{volume.suffix}", ending, orientation, voxels, volume))
             for number, mask in enumerate(masks, 1):
                 more = f"_{number}" if len(masks) > 1 else ""
-                files += _save_mask(mask, volume, face, f"{base}{volume.suffix}_mask{more}", ending, notes)
+                files += _save_mask(mask, volume, face, f"{base}{volume.suffix}_mask{more}", ending, orientation, notes)
         return files, notes, "", head
     except ValueError as error:
         return files, notes, str(error), ""
@@ -157,7 +157,7 @@ def _find_head(volume: Volume) -> Alignment:
     return align_head(voxels.transpose(2, 1, 0), lps[:3, 3], spacing, (lps[:3, :3] / spacing).ravel())
 
 
-def _save_mask(mask: Series, volume: Volume, face: np.ndarray | None, base: str, ending: str, notes: list[str]) -> list:
+def _save_mask(mask: Series, volume: Volume, face: np.ndarray | None, base: str, ending: str, orientation: str, notes: list[str]) -> list:
     names = {s.number: s.name for s in structures_of(mask.first)}
     loaded = load_mask(mask.first.path)
     layers = [v.transpose(2, 1, 0) for v in stack_layers(loaded, [volume.plane(k) for k in range(volume.voxels.shape[2])])]
@@ -174,8 +174,16 @@ def _save_mask(mask: Series, volume: Volume, face: np.ndarray | None, base: str,
             (int(n), safe_description(names.get(int(n), "")) or f"Label {n}", int(counts[n]) * ml) for n in np.flatnonzero(counts) if n
         ]
         own = f"{base}{f'_{number}' if len(layers) > 1 else ''}"
-        target = write_volume(own, ending, layer, volume, {n: name for n, name, _ in marked})
-        files.append((str(target), layer.shape, volume.zooms[:3], "segmentation", marked))
+        files.append(_write(own, ending, orientation, layer, volume, marked))
         labels = {"background": 0} | {name if [m[1] for m in marked].count(name) == 1 else f"{name} {n}": n for n, name, _ in marked}
         Path(f"{own}.json").write_text(json.dumps({"labels": labels}, indent=2, ensure_ascii=False), encoding="utf-8")
     return files
+
+
+def _write(base: str, ending: str, orientation: str, voxels: np.ndarray, volume: Volume, marked: list | None = None) -> tuple:
+    """Scan and segmentation are turned at the very end and alike, so they stay on the same grid."""
+    voxels, volume = turned(voxels, volume, orientation)
+    names = None if marked is None else {n: name for n, name, _ in marked}
+    path = write_volume(base, ending, voxels, volume, names)
+    kind = "scan" if marked is None else "segmentation"
+    return str(path), voxels.shape, volume.zooms[:3], orientation_of(volume.affine), kind, marked or []

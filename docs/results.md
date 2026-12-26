@@ -40,6 +40,9 @@ and compared voxel by voxel:
 
 The names of the structures in all 123 `.seg.nrrd` files were read back with slicerio, a library for files of 3D Slicer.
 
+With `--orientation RAS`, 223 scans and 19 segmentations, scanned in nine different orders of axes, came out exactly as `DICOMOrient` of
+SimpleITK turns them.
+
 ## Volumes of contours
 
 46 structures of 5 ml or more from radiotherapy plans, compared with the volume that the planning system had stored itself: the median

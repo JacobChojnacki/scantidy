@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QProgressBar,
@@ -40,7 +41,7 @@ from scantidy.learn.split import save_split
 from scantidy.model import Library, Photo, Series, human_size, plural
 from scantidy.read.tables import main_facts
 from scantidy.save.files import Result, new_folder
-from scantidy.save.formats import FORMATS
+from scantidy.save.formats import FORMATS, ORIENTATIONS
 from scantidy.save.formats import USUAL as USUAL_FORMAT
 from scantidy.save.nnunet import USUAL, cases_of, save_nnunet, usual_images
 from scantidy.save.private import save_without_details
@@ -222,12 +223,22 @@ class SaveDialog(QDialog):
         self.format.setCurrentIndex(max(0, self.format.findData(QSettings().value("volume_format", USUAL_FORMAT))))
         self.format_text = label("", "quiet")
         self.format.currentIndexChanged.connect(self.say_format)
+        self.axes = DropDown()  # always starts with “as scanned”: whoever wants something else says so each time
+        self.axes.setAccessibleName("Orientation")
+        for code, one in ORIENTATIONS.items():
+            self.axes.addItem(one.title, code)
+        self.axes_text = label("", "quiet")
+        self.axes.currentIndexChanged.connect(self.say_format)
         self.file_kind = QWidget()
-        chosen = QHBoxLayout(self.file_kind)
+        chosen = QGridLayout(self.file_kind)
         chosen.setContentsMargins(26, 6, 0, 0)
-        chosen.addWidget(label("Format", wrap=False))
-        chosen.addWidget(self.format)
-        chosen.addWidget(self.format_text, 1)
+        chosen.setColumnStretch(2, 1)
+        for row_number, (name, field, text) in enumerate(
+            (("Format", self.format, self.format_text), ("Orientation", self.axes, self.axes_text))
+        ):
+            chosen.addWidget(label(name, wrap=False), row_number, 0)
+            chosen.addWidget(field, row_number, 1)
+            chosen.addWidget(text, row_number, 2)
         self.frames[VOLUMES].inside.addWidget(self.file_kind)
         self.say_format()
 
@@ -386,6 +397,7 @@ class SaveDialog(QDialog):
 
     def say_format(self, *_) -> None:
         self.format_text.setText(FORMATS[self.format.currentData()].text)
+        self.axes_text.setText(ORIENTATIONS[self.axes.currentData()].text)
 
     def start(self) -> None:
         """The place is in sight, so nobody is asked for it again."""
@@ -408,7 +420,8 @@ class SaveDialog(QDialog):
             )
             if kind == VOLUMES:
                 QSettings().setValue("volume_format", self.format.currentData())
-                self.work = Work(save_volumes, *what, options=options, ending=self.format.currentData())
+                how = {"ending": self.format.currentData(), "orientation": self.axes.currentData()}
+                self.work = Work(save_volumes, *what, options=options, **how)
             else:
                 self.work = Work(save_without_details, *what, options=options)
         else:

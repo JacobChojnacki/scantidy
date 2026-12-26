@@ -1,17 +1,20 @@
-"""One volume, written as NIfTI, NRRD, MetaImage or NumPy. The values and the place in the patient are the same in all of them."""
+"""One volume, written as NIfTI, NRRD, MetaImage or NumPy. The values and the place in the patient are the same in all of them.
+
+If wanted, the axes are put in the same order for every scan. They are only exchanged and reversed, so no value changes.
+"""
 
 from __future__ import annotations
 
 import colorsys
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
 
 from scantidy.clean.volumes import pack
 from scantidy.read.build import Volume
-from scantidy.read.nifti import make_nifti
+from scantidy.read.nifti import Grid, make_nifti
 
 TILT = 1e-3  # how far from a right angle the axes may be, from rounding in the header
 
@@ -31,6 +34,14 @@ FORMATS = {
 }
 USUAL = ".nii.gz"
 
+AS_SCANNED = ""
+ORIENTATIONS = {
+    AS_SCANNED: Format("as scanned", "The axes stay as they are. The file says how the patient lay."),
+    "RAS": Format("RAS", "The axes run to the right, front and head of the patient, like NIfTI coordinates."),
+    "LPS": Format("LPS", "The axes run to the left, back and head of the patient, like DICOM and ITK coordinates."),
+}
+SIDES = ("RL", "AP", "SI")  # towards the right or left, front (anterior) or back, head (superior) or feet
+
 
 def read_format(name: str) -> str:
     """“nrrd”, “.NRRD” and “nii.gz” -> the ending."""
@@ -39,6 +50,40 @@ def read_format(name: str) -> str:
     if ending not in FORMATS:
         raise ValueError(f"“{name}” cannot be written. There is: {', '.join(f.lstrip('.') for f in FORMATS)}.")
     return ending
+
+
+def read_orientation(name: str) -> str:
+    """Any order of axes, such as RAS, LPS or LIA. Nothing leaves them as scanned."""
+    code = name.strip().upper()
+    if code and sorted(next((w for w, both in enumerate(SIDES) if c in both), 9) for c in code) != [0, 1, 2]:
+        raise ValueError(f"“{name}” is no orientation. Write one letter each of R or L, A or P, and S or I, for example RAS or LPS.")
+    return code
+
+
+def orientation_of(affine: np.ndarray) -> str:
+    """LPS: the first axis runs to the left, the second to the back, the third to the head. Of slanted scans, what is nearest."""
+    found = [""] * 3
+    for both, (axis, way) in zip(SIDES, Grid((1, 1, 1), (1.0, 1.0, 1.0), affine).axes()):
+        found[axis] = both[0 if way > 0 else 1]
+    return "".join(found)
+
+
+def turned(voxels: np.ndarray, volume: Volume, orientation: str) -> tuple[np.ndarray, Volume]:
+    """The same voxels at the same place in the patient, with the axes in the wanted order. Slanted scans stay slanted."""
+    now = orientation_of(volume.affine)
+    if orientation in (AS_SCANNED, now):
+        return voxels, volume
+    side = {letter: both for both in SIDES for letter in both}
+    order = [next(axis for axis, letter in enumerate(now) if letter in side[wanted]) for wanted in orientation]
+    affine = volume.affine.copy()
+    affine[:, :3] = volume.affine[:, order]
+    voxels = voxels.transpose(*order, *range(3, voxels.ndim))
+    for axis, wanted in enumerate(orientation):
+        if now[order[axis]] != wanted:
+            affine[:, 3] += affine[:, axis] * (voxels.shape[axis] - 1)
+            affine[:, axis] *= -1
+            voxels = np.flip(voxels, axis)
+    return voxels, replace(volume, voxels=voxels, affine=affine)
 
 
 def write_volume(base: str, ending: str, voxels: np.ndarray, volume: Volume, names: dict[int, str] | None = None) -> Path:

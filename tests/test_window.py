@@ -481,10 +481,14 @@ def test_what_is_known_about_a_patient_is_shown(opened, make_scan, tmp_path):
     assert dialog.format.isVisible() and dialog.format.currentData() == ".nii.gz"
     dialog.format.setCurrentIndex(dialog.format.findData(".nrrd"))
     assert "3D Slicer" in dialog.format_text.text()
+    assert dialog.axes.currentText() == "as scanned"
+    dialog.axes.setCurrentIndex(dialog.axes.findData("RAS"))
+    assert "to the right" in dialog.axes_text.text()
     dialog.save_to(str(tmp_path / "out"))
     wait(lambda: dialog.pages.currentIndex() == 2)
     again = SaveDialog(opened.found.library, opened.found.scopes(), opened, offered=TRAINING)
-    assert again.format.currentData() == ".nrrd"  # it is remembered
+    assert again.format.currentData() == ".nrrd" and again.axes.currentData() == ""  # only the format is remembered
+    assert ",RAS," in next((tmp_path / "out").glob("*/volumes.csv")).read_text("utf-8-sig")
     QSettings().remove("volume_format")
 
 

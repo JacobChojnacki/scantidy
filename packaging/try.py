@@ -44,7 +44,7 @@ for words in (
     ["share", source, out],
     ["volumes", source, out, "--keep-faces"],
     ["volumes", source, out, "--keep-faces", "--format", "nrrd"],
-    ["volumes", source, out, "--keep-faces", "--format", "mha"],
+    ["volumes", source, out, "--keep-faces", "--format", "mha", "--orientation", "RAS"],
     ["volumes", source, out, "--keep-faces", "--format", "npz"],
     ["copy", source, out],
     ["split", cohort, out, "--test", "manufacturer=GE", "--folds", "2"],

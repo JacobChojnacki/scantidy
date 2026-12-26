@@ -109,6 +109,10 @@ of all structures. Scans with missing or uneven slices are refused, because one 
 Values and place are the same in all of them. NRRD and MetaImage cannot store slices of a tilted CT gantry, so these are held back with the
 reason. NIfTI can, but ITK does not open such a file. Time points are the fourth axis.
 
+*Orientation* is optional. Without it, the axes stay as scanned, so a sagittal scan has another order than an axial one; the file always says
+how the patient lay. With *RAS* or *LPS*, or `--orientation RAS`, every scan and its segmentations have the same order. The axes are only
+exchanged and reversed: no value changes, and a slanted scan stays slanted. `volumes.csv` names the order of each file.
+
 **Split.** One patient, one study and the same image, also turned, mirrored, cropped or saved again, always stay in one part. Patients
 who have several kinds of images, such as MR and slides, are spread evenly over the parts. `patients.csv` has one row per patient and one
 column per kind of image, `labels to check.csv` lists labels that do not fit their image, and a dataset card says what the data holds.
@@ -175,7 +179,7 @@ scantidy fields  FOLDER                 list the DICOM fields and columns of tab
 scantidy table   FOLDER OUT.csv         one row per series (--patients, --structures, --images, --photos, --statistics)
 scantidy copy    FOLDER TO              sorted copy
 scantidy share   FOLDER TO              copy without patient details (--research, --keep-faces, --add COLUMN)
-scantidy volumes FOLDER TO              one file per scan, with segmentations (--format nii.gz, nii, nrrd, mha or npz, --keep-faces, --add COLUMN)
+scantidy volumes FOLDER TO              one file per scan, with segmentations (--format nii.gz, nii, nrrd, mha or npz, --orientation RAS, --keep-faces, --add COLUMN)
 scantidy split   FOLDER TO              leak-free split (--groups, --test, --last, --each, --shares, --folds, --hold, --even, --seed, --keep, --patients, --photos)
 scantidy shortcuts FOLDER               what tells the answer without the images (--fact); exit code 1 if anything does
 scantidy skip    FOLDER PATIENT ...     leave patients out from now on (--because, --undo)
