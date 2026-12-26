@@ -15,7 +15,7 @@ from typing import Any
 import numpy as np
 
 from scantidy.fields import MOST_GROUPS, UNKNOWN, Field, wish
-from scantidy.learn.cases import PARTS, Case, fold, in_groups, kinds_of
+from scantidy.learn.cases import PARTS, Case, fold, in_groups, kinds_of, parts_of
 from scantidy.learn.traits import OTHERS, values_of
 from scantidy.model import Library, plural
 
@@ -312,13 +312,12 @@ def remark_on_groups(by: Field, cases: Sequence[Case]) -> list[str]:
 
 def remark_on_missing(titles: Sequence[str], cases: Sequence[Case]) -> list[str]:
     """A test without a single mutant says nothing about mutants. Happens easily when whole hospitals are the test."""
-    parts = {c.part for c in cases}
-    tested = [p for p in parts if p != "train" and p != "validation"]
+    tested = [p for p in parts_of(list(cases)) if p not in ("train", "validation")]
     found = []
     for number, title in enumerate(titles):
         values = {c.spread[number] for c in cases} - {UNKNOWN}
-        for part in sorted(tested):
-            missing = sorted(values - {c.spread[number] for c in cases if c.part == part})
-            if missing and len(values) <= MOST_GROUPS:
-                found.append(f"Nobody in “{part}” has {title}: {', '.join(missing)}. The result will say nothing about them.")
+        there = {part: {c.spread[number] for c in cases if c.part == part} for part in tested}
+        for value in sorted(values) if len(values) <= MOST_GROUPS else ():
+            if without := [part for part in tested if value not in there[part]]:
+                found.append(f"Nobody in {', '.join(without)} has {title}: {value}. The result there will say nothing about them.")
     return found

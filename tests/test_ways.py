@@ -131,7 +131,7 @@ def test_unknown_values_and_missing_answers_are_told(make_scan, tmp_path):
     library = scan(tmp_path / "in")
     result = save_split(library, library.series, [], tmp_path, Plan(way="chosen", by="manufacturer", test=("GE",), even=("sex",)))
     said = " ".join(result.warnings)
-    assert "“Manufacturer” is not stored for 4 patients" in said and "Nobody in “test” has Patient's Sex: M" in said
+    assert "“Manufacturer” is not stored for 4 patients" in said and "Nobody in test has Patient's Sex: M" in said
     again = save_split(library, library.series, [], tmp_path, Plan(way="chosen", by="manufacturer", test=("GE", "not stored")))
     assert again.counts["test"][0] == 10 and not any("is not stored for" in w for w in again.warnings)
 
