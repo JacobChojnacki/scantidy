@@ -9,24 +9,26 @@ Groups are then divided; no group is ever cut.
 from __future__ import annotations
 
 import csv
-import hashlib
 import json
 import os
 
 from collections import Counter, defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from datetime import date
 from functools import partial
 from pathlib import Path
 from typing import Any
 
 from scantidy.decisions import write_skipped
-from scantidy.fields import MOST_GROUPS, UNKNOWN, Fact, find_fact
+from scantidy.fields import UNKNOWN, Fact, Field
 from scantidy.learn.card import card, remark_on_altered, remarks, remarks_on_facts, remarks_on_people, rounds
-from scantidy.learn.cases import PARTS, Case, fold, in_turn, kinds_of, make_cases, tie
+from scantidy.learn.cases import PARTS, Case, in_turn, make_cases, parts_of, tie
+from scantidy.learn.divide import CHANCE, EACH, GROUPS, Plan, Told, give_parts, remark_on_groups, remark_on_missing
 from scantidy.learn.labels import doubtful_labels
 from scantidy.learn.recognise import Look, find_equal, look_at
 from scantidy.learn.shortcuts import find_shortcuts
+from scantidy.learn.traits import find_trait, in_bands, values_of
 from scantidy.model import Library, Photo, Series, plural
 from scantidy.read.links import case_name
 from scantidy.read.tables import main_facts
@@ -36,97 +38,36 @@ from scantidy.save.tables import write_csv
 from scantidy.scan import Progress
 
 
-def divide(cases: list[Case], shares: dict[str, float], seed: int = 0, earlier: dict[str, str] | None = None) -> None:
-    """Give each group a part. Labels, kinds of images, manufacturers and sexes are spread evenly, and what
-    was asked for from a table; the same seed gives the same.
-
-    `earlier` maps files to the part they had before: they stay there, so a test set stays unseen when data is added.
-    """
-    groups: dict[int, list[Case]] = defaultdict(list)
-    for case in cases:
-        groups[case.group].append(case)
-    share = {part: size / sum(shares.values()) for part, size in shares.items() if size > 0}
-    if len(groups) < len(share):
-        raise ValueError(f"Only {plural(len(groups), 'independent group')} of patients found. At least {len(share)} are needed.")
-    if earlier and (other := set(earlier.values()) - set(share)):
-        raise ValueError(f"The earlier split has other parts: {', '.join(sorted(other))}.")
-
-    def stratum(members: list[Case]) -> tuple[str, ...]:
-        firsts = (next(filter(None, (c.facts.get(name, "") for c in members)), "") for name in ("manufacturer", "sex"))
-        has_mask = str(any(c.kind == "Segmentation" for c in members))
-        return next(filter(None, (c.label for c in members)), ""), kinds_of(members), has_mask, *firsts
-
-    def order(members: list[Case]) -> str:
-        return hashlib.sha256(f"{seed}:{min(c.key for c in members)}".encode()).hexdigest()
-
-    def groups_of(members: list[Case]) -> list[tuple]:
-        """What a person counts for: the exact combination, and each fact from a table for itself."""
-        return [stratum(members), *((number, said) for number, said in enumerate(members[0].about))]
-
-    total: Counter[str] = Counter()
-    inside: dict[tuple, Counter[str]] = defaultdict(Counter)
-
-    def put(members: list[Case], part: str) -> None:
-        for case in members:
-            case.part = part
-        total[part] += 1
-        for own in groups_of(members):
-            inside[own][part] += 1
-
-    free = []
-    for members in sorted(groups.values(), key=order):
-        before = {earlier[p] for c in members for p in c.paths if earlier and p in earlier}
-        if len(before) > 1:
-            raise ValueError(f"The earlier split has the same person or image in {' and '.join(sorted(before))}: {members[0].paths[0]}")
-        put(members, before.pop()) if before else free.append(members)
-    for left, members in zip(range(len(free), 0, -1), free):
-        counts = [total, *(inside[own] for own in groups_of(members))]
-        empty = [p for p in share if not total[p]]
-
-        def lack(part: str, counts: list[Counter] = counts) -> float:
-            """How far a part is behind its share, overall and in everything this person counts for."""
-            return sum(share[part] * (count.total() + 1) - count[part] for count in counts)
-
-        # In a small dataset the last groups go to parts that would otherwise stay empty.
-        put(members, max(empty if empty and left <= len(empty) else share, key=lambda p: (round(lack(p), 9), share[p])))
-
-
 def save_split(
-    library: Library, series: list[Series], photos: list[Photo], parent: str | os.PathLike, shares: tuple[float, float, float] = (70, 15, 15),
-    seed: int = 0, keep: str | os.PathLike = "", pictures: bool = False, patients: str | os.PathLike = "",
-    even: Sequence[str] = (), folds: int = 0, recipe: dict[str, Any] | None = None, progress: Progress = nothing, stop: Callable[[], bool] = never,
+    library: Library, series: list[Series], photos: list[Photo], parent: str | os.PathLike, plan: Plan = Plan(),
+    keep: str | os.PathLike = "", pictures: bool = False, patients: str | os.PathLike = "",
+    recipe: dict[str, Any] | None = None, progress: Progress = nothing, stop: Callable[[], bool] = never,
 ) -> Result:  # fmt: skip
     check_target(library, parent, 0)
-    if folds and not 2 <= folds <= 20:
-        raise ValueError("Between 2 and 20 rounds are possible.")
-    sizes = {fold(n): 1.0 for n in range(1, folds + 1)} if folds else dict(zip(PARTS, shares))
+    plan.check()
     earlier = read_table(keep, library.root, "part") if keep else None
-    # Scans and photos never belong to one dataset: photos count only if asked for, or if there is nothing else.
-    pictures = pictures or not any(s.get("Rows") for s in series)
     given = read_table(patients, library.root, "patient") if patients else {}
-    spread = [fact_to_spread(name, library) for name in even]
-    cases, looks, equal, tied, skipped = arrange(
-        library, [] if pictures else series, photos if pictures else [], sizes, seed, earlier, given, spread, progress, stop
-    )
+    series, photos = which(series, photos, pictures)
+    made = arrange(library, series, photos, plan, earlier, given, progress, stop)
+    cases, equal, tied = made.cases, made.equal, made.tied
     altered = len(set(tied) - set(equal))
     # Whatever is to be spread evenly is probably what a model should learn. Without it, the main columns of the tables are looked at.
-    told = find_shortcuts(library, series, spread or main_facts(library))
+    told = find_shortcuts(library, series, [f for f in made.even if isinstance(f, Fact) and f.source] or main_facts(library))
     first = {s.fact: s for s in reversed(told)}  # one for each fact: the strongest
-    doubtful = doubtful_labels(looks, [c.label for c in cases], [c.group for c in cases])
+    doubtful = doubtful_labels(made.looks, [c.label for c in cases], [c.group for c in cases])
     place = partial(place_in, library.root)
-    nnunet, about_nnunet = nnunet_rounds(cases, place) if folds else ([], [])
-    notes = [
-        *([rounds(folds), *about_nnunet] if folds else []),
-        *(remarks_on_people(library, cases)),
-        *(remarks_on_facts([f.title for f in spread], cases)),
-        *remark_on_altered(altered),
+    nnunet, about_nnunet = nnunet_rounds(cases, place) if plan.folds or plan.way == EACH else ([], [])
+    notes = [*made.told.notes, *about_nnunet, *remarks_on_people(library, cases), *remark_on_altered(altered)]
+    warnings = [
+        *made.told.warnings,
+        *(s.text() for s in told if first[s.fact] is s),
+        *remarks(cases, equal, len(doubtful), made.skipped),
     ]
-    warnings = [*(s.text() for s in told if first[s.fact] is s), *remarks(cases, equal, len(doubtful), skipped)]
     notes += warnings
     progress(1, 1)
 
     result = Result(new_folder(parent, f"scantidy split {date.today()}"), saved=4 + bool(nnunet), notes=notes, warnings=warnings)
-    result.counts = {p: (len({c.group for c in cases if c.part == p}), sum(c.part == p for c in cases)) for p in sizes}
+    result.counts, result.names = counted(cases), made.told.names
     work = result.folder.with_name(result.folder.name + " (incomplete)")
     work.mkdir()
     ordered = sorted(cases, key=lambda c: (in_turn(c.part), c.group, c.paths[0]))
@@ -136,7 +77,7 @@ def save_split(
         ([c.part, c.group, c.label, c.patient, c.item.name if isinstance(c.item, Series) else "", len(c.paths),
           " ".join(f.text for f in c.item.findings if f.level == "problem"), place(c.paths[0])] for c in ordered),
     )  # fmt: skip
-    write_csv(work / "patients.csv", *table_of_people(cases, place, [f.title for f in spread]))
+    write_csv(work / "patients.csv", *table_of_people(cases, place, made.columns))
     files = ([c.part, c.group, c.label, n, place(p)] for c in ordered for n, p in enumerate(c.paths, 1))
     write_csv(work / "files.csv", ["part", "group", "label", "position", "file"], files)
     if equal or tied:
@@ -151,33 +92,107 @@ def save_split(
         notes.append(skipped_text)
         result.saved += 1
     if recipe is not None:
-        how = {"folds": folds} if folds else {"shares": list(shares)}
-        save_recipe(recipe | {"split": how | {"seed": seed, "even": [f.title for f in spread]}}, work / "recipe.json")
+        named = replace(plan, even=tuple(f.title for f in made.even), by=made.by.title if made.by else "")
+        save_recipe(recipe | {"split": named.as_recipe()}, work / "recipe.json")
         result.saved += 1
     if nnunet:
         (work / "splits_final.json").write_text(json.dumps(nnunet, indent=4), encoding="utf-8")
-    (work / "dataset card.md").write_text(card(library, cases, notes, seed, shares, [f.title for f in spread], folds), encoding="utf-8")
+    (work / "dataset card.md").write_text(
+        card(library, cases, notes, plan.seed, how(plan, made), [f.title for f in made.even]), encoding="utf-8"
+    )
     finish(work, result)
     return result
 
 
+@dataclass
+class Arranged:
+    """Every case with its part, and all there is to say about it."""
+
+    cases: list[Case]
+    told: Told
+    by: Field | None
+    even: list[Field]
+    looks: list[Look | None] = field(default_factory=list)
+    equal: list[tuple[int, int]] = field(default_factory=list)
+    tied: list[tuple[int, int]] = field(default_factory=list)
+    skipped: bool = False  # too many images to search for turned and cropped copies
+
+    @property
+    def columns(self) -> list[str]:
+        return [f.title for f in things(self.by, self.even)]
+
+
+def which(series: list[Series], photos: list[Photo], pictures: bool = False) -> tuple[list[Series], list[Photo]]:
+    """Scans and photos never belong to one dataset: photos count only if asked for, or if there is nothing else."""
+    return ([], photos) if pictures or not any(s.get("Rows") for s in series) else (series, [])
+
+
+def things(by: Field | None, even: list[Field]) -> list[Field]:
+    return [*([by] if by and by.title not in {f.title for f in even} else []), *even]
+
+
 def arrange(
-    library: Library, series: list[Series], photos: list[Photo], sizes: dict[str, float], seed: int, earlier: dict[str, str] | None,
-    given: dict[str, str], spread: list[Fact], progress: Progress, stop: Callable[[], bool],
-) -> tuple[list[Case], list[Look | None], list[tuple[int, int]], list[tuple[int, int]], bool]:  # fmt: skip
-    """Tie together what belongs to one person or shows the same image, and give every group a part."""
-    cases = make_cases(library, series, photos, given)
+    library: Library, series: list[Series], photos: list[Photo], plan: Plan, earlier: dict[str, str] | None = None,
+    given: dict[str, str] | None = None, progress: Progress = nothing, stop: Callable[[], bool] = never, look: bool = True,
+) -> Arranged:  # fmt: skip
+    """Tie together what belongs to one person or shows the same image, and give every group a part.
+
+    Without `look` only the headers count. That takes no time, and shows beforehand about how many there will be.
+    """
+    find = partial(find_trait, library=library, series=series, photos=photos, stop=stop)
+    by = find(plan.by) if plan.by and plan.way != CHANCE else None
+    even = [find(name) for name in dict.fromkeys(plan.even)]
+    cases = make_cases(library, series, photos, given or {})
+    made = Arranged(cases, Told(), by, even)
+    if look:
+        made.looks = look_at(cases, stop, progress)
+        if not stop():
+            seen = find_equal(made.looks, stop, lambda done, total: progress(len(cases) + done, 2 * len(cases)))
+            made.equal, made.tied, made.skipped = seen
+    if stop():
+        raise ValueError("Stopped. Nothing was saved.")
+    tie(cases, [*made.equal, *made.tied])
+    describe(cases, by, even)
+    made.told = give_parts(cases, plan, by, library, earlier)
+    titles = [f.title for f in even]
+    folds = sum(p.startswith("fold") for p in counted(cases))
+    general = [rounds(folds, "test" in counted(cases))] if plan.folds else []
+    made.told.notes = [
+        *general,
+        *made.told.notes,
+        *(remark_on_groups(by, cases) if by and plan.way != EACH else []),
+        *remarks_on_facts(titles, cases),
+    ]
+    made.told.warnings = [*made.told.warnings, *(remark_on_missing(titles, cases) if by else [])]
+    return made
+
+
+def describe(cases: list[Case], by: Field | None, even: list[Field]) -> None:
+    """What is known about each patient, once as it is stored and once in a few groups that can be spread evenly."""
+    people: dict[tuple[int, str], list[Case]] = defaultdict(list)
     for case in cases:
-        case.about = tuple((fact.about(case.patient) or (UNKNOWN,))[0] for fact in spread)
-    looks = look_at(cases, stop, progress)
-    if stop():
-        raise ValueError("Stopped. Nothing was saved.")
-    equal, tied, skipped = find_equal(looks, stop, lambda done, total: progress(len(cases) + done, 2 * len(cases)))
-    if stop():
-        raise ValueError("Stopped. Nothing was saved.")
-    tie(cases, [*equal, *tied])
-    divide(cases, sizes, seed, earlier)
-    return cases, looks, equal, tied, skipped
+        people[case.group, case.patient].append(case)
+    columns = things(by, even)
+    about = {who: {f.title: (values_of(f, members) or [UNKNOWN])[0] for f in columns} for who, members in people.items()}
+    bands = {f.title: in_bands(f, [said[f.title] for said in about.values()]) for f in even}
+    for who, members in people.items():
+        said = tuple(about[who].values())
+        spread = tuple(shown(about[who][title]) for title, shown in bands.items())
+        for case in members:
+            case.about, case.spread = said, spread
+
+
+def counted(cases: list[Case]) -> dict[str, tuple[int, int]]:
+    """Part -> groups of patients, scans"""
+    return {p: (len({c.group for c in cases if c.part == p}), sum(c.part == p for c in cases)) for p in parts_of(cases)}
+
+
+def how(plan: Plan, made: Arranged) -> str:
+    """For the dataset card."""
+    if plan.way in (CHANCE, GROUPS) and not plan.folds:
+        sizes = [plan.sizes.get(p, 0) for p in PARTS]
+        return " ".join([f"Shares {' / '.join(f'{100 * s / sum(sizes):.0f}' for s in sizes)}.", *made.told.notes[: plan.way == GROUPS]])
+    return made.told.notes[0] if plan.way == CHANCE else " ".join(made.told.notes[: 1 + bool(plan.folds)])
 
 
 def place_in(root: str, path: str) -> str:
@@ -198,25 +213,14 @@ def nnunet_rounds(cases: list[Case], place: Callable[[str], str]) -> tuple[list[
     if any(len(found) > 1 for found in where.values()):
         return [], ["No file for nnU-Net was written: segmentations of different patients have the same file name."]
     part_of = {name: next(iter(found))[0] for name, found in where.items()}
-    folds = sorted({c.part for c in cases}, key=in_turn)
+    folds = sorted({c.part for c in cases} - {"test"}, key=in_turn)  # a test that is kept apart is in no round
     made = [
-        {"train": sorted(n for n, p in part_of.items() if p != f), "val": sorted(n for n, p in part_of.items() if p == f)} for f in folds
+        {"train": sorted(n for n, p in part_of.items() if p not in (f, "test")), "val": sorted(n for n, p in part_of.items() if p == f)}
+        for f in folds
     ]
     return made, [
         f"“splits_final.json” holds the same rounds for nnU-Net, with the {plural(len(part_of), 'case')} that have a segmentation."
     ]
-
-
-def fact_to_spread(name: str, library: Library) -> Fact:
-    fact = find_fact(name, library)
-    can = [f.title for f in library.facts if f.spreads]
-    if fact is None:
-        raise ValueError(
-            f"No table in the folder has “{name}”. {'There is: ' + ', '.join(can) if can else 'No table with patients was found'}."
-        )
-    if not fact.spreads:
-        raise ValueError(f"“{fact.title}” has {len(fact.groups()):,} different values. Only up to {MOST_GROUPS} can be spread evenly.")
-    return fact
 
 
 def table_of_people(cases: list[Case], place: Callable[[str], str], facts: list[str]) -> tuple[list[str], list[list]]:

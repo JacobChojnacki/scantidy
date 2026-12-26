@@ -1,3 +1,5 @@
+<img src="src/scantidy/gui/logo.png" width="150" align="right" alt="A stack of scans, in order">
+
 # scantidy
 
 **Tidy up a folder of medical scans.** Drop it in, see what is there and what is wrong, and save a clean copy.
@@ -56,9 +58,11 @@ example, a CT and a radiation dose. A *recipe* keeps your choice as a small file
 
 | Prepare for training | |
 | --- | --- |
-| **Split** | Training, validation and test. A patient is never in two parts, also when scans and slides use different numbers. Diagnosis or IDH status can be spread evenly. Also in 5 rounds, for cross-validation |
+| **Split** | Training, validation and test. A patient is never in two parts, also when scans and slides use different numbers. By chance, by hospital, by scanner, by date or by any DICOM field, once or in rounds. You see the numbers before you save |
 | **Volumes for research** | One NIfTI file per scan, masks on the same grid, and age or diagnosis from your table if you want |
 | **Folder for nnU-Net** | Images, segmentations, `dataset.json` and 5 rounds, ready to plan and train |
+
+![The split: test on two manufacturers, train on the rest, with the numbers of patients](docs/split.png)
 
 **8. Know what a model could cheat with.** If nearly all patients with a mutation come from one hospital, a model learns the hospital and not
 the disease. scantidy counts that and warns you before the split.

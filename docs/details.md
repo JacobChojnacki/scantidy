@@ -103,10 +103,25 @@ volumes and one of all structures. Scans with missing or uneven slices are refus
 who have several kinds of images, such as MR and slides, are spread evenly over the parts. `patients.csv` has one row per patient and one
 column per kind of image, `labels to check.csv` lists labels that do not fit their image, and a dataset card says what the data holds.
 
-`--even IDH`, or *Also spread evenly* in the window, spreads a column of a table evenly as well. The result says how many patients of each
-group are in each part. Columns with more than 12 different values cannot be spread.
+*Test on* says who the test is. Under it, the window shows how many patients go where, before anything is saved.
 
-`--folds 5`, or *In 5 rounds* in the window, is for cross-validation: five equal parts, and each of them is the test once. With a small
+| In the window | Command line | What happens |
+| --- | --- | --- |
+| anyone, by chance | `--shares 70 15 15` | Labels, kinds of images, manufacturer and sex are spread evenly |
+| whole groups | `--groups hospital` | Everybody with the same value stays in one part. Shows how a model does in a hospital it has never seen |
+| those I choose | `--test manufacturer=GE` | These are the test, the rest is divided by chance. Also a range: `--test SliceThickness=0..2` |
+| the newest or highest | `--last StudyDate` | Training has only what comes before the test |
+| each group in turn | `--each manufacturer` | One round for each value. Groups with fewer than 5 patients are tested together |
+
+A name can be a column of a table, a setting (`manufacturer`, `scanner`, `voltage`, `kernel`, `field`, `thickness`), `sex`, `age`, `date`,
+`hospital`, `Folder`, `"Part 2 of the patient ID"` (the hospital in TCGA-DU-6399), or any DICOM field. If a value is not stored for some
+patients, or a patient has several, the result says so.
+
+*Spread evenly*, or `--even IDH --even age`, does this for as many things as you like. Numbers become four groups of about the same size.
+Of words with more than 12 values, the 11 most common ones count and the rest is “others”.
+
+`--folds 5`, or *in rounds* in the window, is for cross-validation: five equal parts, and each of them is the test once. `--hold 15` keeps
+15 % of the patients out of all rounds, as a final test. With a small
 dataset, a single test set is a matter of luck. If the folder has label volumes, `splits_final.json` holds the same rounds for nnU-Net: copy
 it into the folder of the dataset in `nnUNet_raw` before planning, or in `nnUNet_preprocessed` afterwards. Cases are called like their
 label file without the ending: `Hip_001`, `BraTS2021_00100`.
@@ -120,6 +135,7 @@ the folder of the dataset in `nnUNet_preprocessed` afterwards.
 - nnU-Net wants labels without gaps, so the labels 1, 2, 4 become 1, 2, 3. The result and `dataset.json` say what is what.
 - One voxel can have only one label. Where structures overlap, as contours do, the smaller one counts.
 - A structure that is not marked in a case is background for nnU-Net. The result names the structures that are not marked everywhere.
+- It can be divided in the same ways. Patients kept apart as a test go to `imagesTs` and `labelsTs`, where nnU-Net does not train on them.
 - It is for this computer, not for sharing: faces and the names of volume files stay.
 
 When scans and slides come from two archives, one person often has two numbers. If a CSV table in the folder has both numbers in one
@@ -150,7 +166,7 @@ scantidy table   FOLDER OUT.csv         one row per series (--patients, --struct
 scantidy copy    FOLDER TO              sorted copy
 scantidy share   FOLDER TO              copy without patient details (--research, --keep-faces, --add COLUMN)
 scantidy volumes FOLDER TO              NIfTI volumes with segmentations (--keep-faces, --add COLUMN)
-scantidy split   FOLDER TO              leak-free split (--shares 70 15 15, --seed, --keep, --patients, --even, --folds, --photos)
+scantidy split   FOLDER TO              leak-free split (--groups, --test, --last, --each, --shares, --folds, --hold, --even, --seed, --keep, --patients, --photos)
 scantidy shortcuts FOLDER               what tells the answer without the images (--fact); exit code 1 if anything does
 scantidy skip    FOLDER PATIENT ...     leave patients out from now on (--because, --undo)
 scantidy nnunet  FOLDER TO              folder for nnU-Net (--image, --even, --seed)

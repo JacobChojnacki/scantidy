@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import Counter
 from collections.abc import Callable, Sequence
 from datetime import date
 from functools import partial
@@ -10,7 +10,7 @@ from pathlib import Path
 
 from scantidy import __version__
 from scantidy.fields import UNKNOWN
-from scantidy.learn.cases import Case, kinds_of, parts_of
+from scantidy.learn.cases import Case, in_groups, kinds_of, parts_of
 from scantidy.learn.recognise import SAME
 from scantidy.model import Library, Photo, Series, plural
 
@@ -34,23 +34,16 @@ def remarks_on_people(library: Library, cases: list[Case]) -> list[str]:
 
 
 def remarks_on_facts(facts: list[str], cases: list[Case]) -> list[str]:
-    """How well each fact from a table was spread, in patients: "IDH in train / validation / test: mutant 62 / 13 / 14"."""
+    """How well each thing was spread, in patients: "IDH in train / validation / test: mutant 62 / 13 / 14"."""
     people = {(c.group, c.patient): c for c in cases}.values()
     parts = parts_of(cases)
     found = []
     for number, fact in enumerate(facts):
-        counts = Counter((c.about[number], c.part) for c in people)
+        counts = Counter((c.spread[number], c.part) for c in people)
         order = sorted({said for said, _ in counts}, key=lambda v: (v == UNKNOWN, -sum(counts[v, p] for p in parts), v))
         shown = ", ".join(f"{said} {' / '.join(f'{counts[said, p]:,}' for p in parts)}" for said in order)
         found.append(f"{fact} in {' / '.join(parts)}: {shown}.")
     return found
-
-
-def in_groups(cases: list[Case]) -> list[list[Case]]:
-    groups: dict[int, list[Case]] = defaultdict(list)
-    for case in cases:
-        groups[case.group].append(case)
-    return list(groups.values())
 
 
 def remark_on_altered(altered: int) -> list[str]:
@@ -130,7 +123,12 @@ def with_label(label: str, cases: list[Case]) -> int:
     return sum(c.label == label for c in cases)
 
 
-def rounds(folds: int) -> str:
+def rounds(folds: int, apart: bool = False) -> str:
+    if apart:
+        return (
+            f"{folds} rounds: in round 1, validate on fold 1 and train on the other folds, in round 2 validate on fold 2, and so on. "
+            "“test” is in no round. Use it once, at the very end."
+        )
     return (
         f"{folds} rounds: in round 1, test on fold 1 and train on all others, in round 2 test on fold 2, and so on. "
         f"Everyone is tested once. The result is the mean of the {folds} rounds."
@@ -142,13 +140,11 @@ def card(
     cases: list[Case],
     notes: list[str],
     seed: int,
-    shares: tuple[float, float, float],
+    how: str,
     facts: Sequence[str] = (),
-    folds: int = 0,
 ) -> str:
     """A dataset card: what the files can tell, and which questions only a person can answer."""
     parts = parts_of(cases)
-    how = rounds(folds) if folds else f"Shares {' / '.join(f'{100 * s / sum(shares):.0f}' for s in shares)}."
     lines = ["# Dataset card", "", f"Written by scantidy {__version__} on {date.today()}. It contains no patient names or IDs.", ""]
 
     def table(head: str, rows: list[tuple[str, Callable[[list[Case]], object]]]) -> None:

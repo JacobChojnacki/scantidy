@@ -7,10 +7,11 @@ import sys
 
 from collections.abc import Callable
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QRectF, QSettings, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics, QKeySequence, QPainter, QPen, QShortcut
+from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics, QIcon, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -860,6 +861,10 @@ def run(folder: str = "") -> int:
     app = running if isinstance(running, QApplication) else QApplication(sys.argv[:1])
     app.setApplicationName("scantidy")
     app.setOrganizationName("scantidy")
+    if not (sys.platform == "darwin" and hasattr(sys, "frozen")):  # the Mac app brings its own, with the margin a Mac wants
+        icon = QIcon(str(Path(__file__).with_name("logo.png")))
+        icon.addFile(str(Path(__file__).with_name("logo-small.png")))
+        app.setWindowIcon(icon)
     app.setStyle("Fusion")  # the same look and behaviour on every system
     theme.apply(app)
     app.styleHints().colorSchemeChanged.connect(lambda *_: theme.apply(app))

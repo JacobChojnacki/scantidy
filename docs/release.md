@@ -9,6 +9,14 @@ The apps are not signed, so macOS and Windows warn when they are opened for the 
 - Mac: try to open it, then go to *System Settings*, *Privacy & Security*, and click *Open Anyway*
 - Windows: click *More info*, then *Run anyway*
 
+**New in 2.1**
+- Divide by any DICOM field, column of a table, folder or hospital in the patient ID: keep whole groups together, choose who is the test, test on the newest, or test each group in turn
+- Spread several things evenly at once, also numbers such as age
+- Your own shares and number of rounds, and a final test that is in no round
+- The numbers are shown before anything is saved
+- All of this also for nnU-Net; the test goes to `imagesTs`
+- A logo
+
 **New in 2.0**
 - Segmentations (DICOM SEG, radiotherapy contours, label volumes), drawn on their scan and measured in ml
 - Microscope slides (SVS, tiled TIFF), NRRD and MetaImage

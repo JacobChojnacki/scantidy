@@ -96,8 +96,8 @@ QPushButton[role="tab"] {{ background: transparent; border: none; border-bottom:
     padding: 8px 2px 6px 2px; margin-right: 18px; font-size: 15px; color: {quiet}; }}
 QPushButton[role="tab"]:checked {{ color: {ink}; font-weight: 600; border-bottom-color: {accent}; }}
 QPushButton[role="tab"]:focus {{ color: {accent}; }}
-QLineEdit, QComboBox {{ background: {surface}; color: {ink}; border: 1px solid {line}; border-radius: 5px; padding: 6px 9px; min-height: 18px; }}
-QLineEdit:focus, QComboBox:focus {{ border-color: {accent}; }}
+QLineEdit, QComboBox, QSpinBox {{ background: {surface}; color: {ink}; border: 1px solid {line}; border-radius: 5px; padding: 6px 9px; min-height: 18px; }}
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus {{ border-color: {accent}; }}
 QComboBox::drop-down {{ border: none; width: 22px; }}
 QTableView, QListView {{ background: {surface}; border: 1px solid {line}; outline: none; selection-background-color: {selected};
     selection-color: {ink}; }}

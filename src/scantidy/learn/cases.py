@@ -48,7 +48,8 @@ class Case:
     facts: dict[str, str]
     links: list[tuple] = field(default_factory=list)  # equal links tie cases together
     label: str = ""
-    about: tuple[str, ...] = ()  # what tables say about the patient, if it is to be spread evenly
+    about: tuple[str, ...] = ()  # of the patient: what the split goes by, and what is spread evenly
+    spread: tuple[str, ...] = ()  # the same in a few groups: an age becomes “over 52 to 61”
     given: str = ""  # the part it already is in, by folder name
     group: int = -1
     part: str = ""
@@ -173,6 +174,13 @@ def tie(cases: list[Case], pairs: list[tuple[int, int]]) -> int:
     for i, case in enumerate(cases):
         case.group = numbers.setdefault(top(i), len(numbers))
     return len(numbers)
+
+
+def in_groups(cases: list[Case]) -> list[list[Case]]:
+    groups: dict[int, list[Case]] = defaultdict(list)
+    for case in cases:
+        groups[case.group].append(case)
+    return list(groups.values())
 
 
 def kinds_of(cases: list[Case]) -> str:

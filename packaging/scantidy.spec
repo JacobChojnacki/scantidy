@@ -23,10 +23,10 @@ work = Analysis(
     [SPECPATH + "/start.py"], pathex=[ROOT + "/src"], hiddenimports=hidden, datas=data,
     excludes=["tkinter", "matplotlib", "scipy", "pandas", "IPython", "pytest", "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtNetwork"],
 )  # fmt: skip
-program = EXE(PYZ(work.pure), work.scripts, exclude_binaries=True, name="scantidy", console=False)
+program = EXE(PYZ(work.pure), work.scripts, exclude_binaries=True, name="scantidy", console=False, icon=SPECPATH + "/scantidy.ico" if sys.platform == "win32" else None)
 folder = COLLECT(program, work.binaries, work.datas, name="scantidy")
 if sys.platform == "darwin":
     app = BUNDLE(
-        folder, name="scantidy.app", bundle_identifier="io.github.jacobchojnacki.scantidy",
+        folder, name="scantidy.app", icon=SPECPATH + "/scantidy.icns", bundle_identifier="io.github.jacobchojnacki.scantidy",
         info_plist={"NSHighResolutionCapable": True, "LSMinimumSystemVersion": "14.0"},
     )  # fmt: skip

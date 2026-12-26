@@ -13,6 +13,7 @@ import warnings
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
+from functools import cache
 from typing import Any
 
 import pydicom
@@ -58,8 +59,9 @@ class Field:
         """What a series says. None if it is no DICOM file, because then nobody can know."""
         return self.found.get((series.scan or series).first.path)
 
-    @staticmethod
-    def number(value: str) -> float | None:
+    def number(self, value: str) -> float | None:
+        if self.vr == "DA" and not re.fullmatch(r"\d{4}-\d\d-\d\d", value):
+            return None  # some headers write 00000000 or *** for a date
         return as_number(value)
 
     def fresh(self) -> Field:
@@ -74,11 +76,24 @@ class Field:
 
     def fits(self, series: Series) -> bool:
         said = self.of(series)
-        if said is None:
-            return False
+        return said is not None and self.takes(said)
+
+    def takes(self, said: Iterable[str]) -> bool:
+        """Is one of these values wanted? Nothing said counts as “not stored”."""
         return any(
-            self.inside(v) and (not self.values or v.casefold() in self.values or (v != "" and ANY in self.values)) for v in said or ("",)
+            self.inside(v) and (not self.values or v.casefold() in self.values or (v != "" and ANY in self.values))
+            for v in tuple(said) or ("",)
         )
+
+    def groups(self) -> list[str]:
+        return sorted({v for said in self.found.values() for v in said}, key=lambda v: (self.number(v) or 0 if self.ranged else 0, v))
+
+    def asked(self) -> tuple[str, ...]:
+        """What is wanted, as a person would type it: ("siemens", "ge") or ("80..120",)."""
+        if self.values:
+            return tuple(sorted({"": "not stored", ANY: "any"}.get(v, v) for v in self.values))
+        low, high = ("" if v is None else self.show(v) for v in (self.low, self.high))
+        return (f"{low}..{high}",) if low or high else ()
 
     def show(self, limit: float) -> str:
         return show_number(limit, self.vr).removesuffix(" years")
@@ -110,8 +125,7 @@ class Fact(Field):
     def about(self, person: str) -> tuple[str, ...]:
         return self.found.get(person.casefold(), ())
 
-    @staticmethod
-    def number(value: str) -> float | None:
+    def number(self, value: str) -> float | None:
         """ "51 months, died" -> 51"""
         found = re.match(r"-?\d+(\.\d+)?", value)
         return float(found[0]) if found else None
@@ -132,9 +146,6 @@ class Fact(Field):
             return False
         return self.ranged or len(values) <= max(MOST_GROUPS, 0.5 * len(self.found))
 
-    def groups(self) -> list[str]:
-        return sorted({v for said in self.found.values() for v in said}, key=lambda v: (self.number(v) or 0 if self.ranged else 0, v))
-
 
 def find_fact(name: str, library: Library) -> Fact | None:
     plain = " ".join(name.replace("_", " ").split()).casefold()
@@ -144,6 +155,12 @@ def find_fact(name: str, library: Library) -> Fact | None:
 # ---- names
 
 
+@cache
+def by_title() -> dict[str, str]:
+    """The names people read, such as “Patient's Age” or “Window Center & Width Explanation”."""
+    return {re.sub(r"[\W_]+", "", name).casefold(): keyword for _, _, name, _, keyword in DicomDictionary.values() if keyword}
+
+
 def find_field(name: str) -> Field:
     """By keyword (EchoTime), by name (echo time) or by number (0018,0081). Private fields only by number."""
     plain = re.sub(r"[\s_()]+", "", name)
@@ -151,7 +168,7 @@ def find_field(name: str) -> Field:
         tag = Tag(int(number[1], 16), int(number[2], 16))
     else:
         keywords = {k.casefold(): k for k in keyword_dict if k}
-        keyword = keywords.get(plain.casefold())
+        keyword = keywords.get(plain.casefold()) or by_title().get(re.sub(r"[\W_]+", "", name).casefold())
         if not keyword:
             close = [keywords[k] for k in difflib.get_close_matches(plain.casefold(), keywords, n=3, cutoff=0.7)]
             raise ValueError(
@@ -178,7 +195,7 @@ def show_value(raw: str, vr: str) -> str:
         words = {"Y": "years", "M": "months", "W": "weeks", "D": "days"}
         return f"{int(age[1])} {words[age[2]]}"
     if vr == "DA":
-        return nice_date(raw) or raw
+        return nice_date(raw.replace(".", "")) or raw
     return " ".join(raw.replace("\\", ", ").replace("^", " ").split())
 
 
@@ -296,7 +313,11 @@ def read_field(
     found: dict[str, tuple[str, ...]] = {}
     jobs = []
     for s in filter(is_asked, library.series):
-        if keyword in SCAN_KEYWORDS and keyword not in PER_SLICE and s.get("NumberOfFrames") in ("", "1"):
+        if (
+            keyword in SCAN_KEYWORDS
+            and keyword not in PER_SLICE
+            and (s.get("NumberOfFrames") in ("", "1") or all(i.get(keyword) for i in s.images))
+        ):
             shown = dict.fromkeys(show_value(i.get(keyword), wanted.vr) for i in s.images)  # read when the folder was opened
             found[s.first.path] = tuple(filter(None, shown))
         else:
@@ -311,7 +332,7 @@ def read_field(
     return wanted
 
 
-def values_here(wanted: Field, series: Iterable[Series], library: Library) -> list[tuple[str, int]]:
+def values_here(wanted: Field, series: Iterable[Any], library: Library) -> list[tuple[str, int]]:
     """(value, number of patients). Numbers in order, words by how common they are; "" for not stored comes last."""
     people: dict[str, set[str]] = defaultdict(set)
     names: dict[str, str] = {}
@@ -319,7 +340,7 @@ def values_here(wanted: Field, series: Iterable[Series], library: Library) -> li
         said = wanted.of(s)
         for value in () if said is None else said or ("",):
             names.setdefault(value.casefold(), value)
-            people[value.casefold()].add(library.person(s) or s.uid)
+            people[value.casefold()].add(library.person(s) or str(id(s)))
     if wanted.ranged:
         numbers = {v: wanted.number(v) for v in names}
         order = sorted(names, key=lambda v: (v == "", float("inf") if (n := numbers[v]) is None else n, v))
@@ -400,8 +421,11 @@ def text_of(element: pydicom.DataElement) -> str:
 
 def read_wish(name: str, value: str, library: Library, progress: Progress = lambda done, total: None) -> Field:
     """EchoTime=80..120, PatientSex=F, ContrastBolusAgent=none"""
-    wanted = find_fact(name, library) or read_field(library, find_field(name), progress)
-    there = [v for v, _ in values_here(wanted, library.series, library)]
+    return wish(find_fact(name, library) or read_field(library, find_field(name), progress), value, library)
+
+
+def wish(wanted: Field, value: str, library: Library) -> Field:
+    there = [v for v, _ in values_here(wanted, library.items if isinstance(wanted, Fact) else library.series, library)]
     if ".." in value:
         if not wanted.ranged:
             raise ValueError(f"“{wanted.title}” holds words, not numbers. A range cannot be chosen.")

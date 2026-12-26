@@ -14,6 +14,7 @@ from pictures import texture
 from PIL import Image as Pillow
 
 from scantidy.learn.cases import PARTS
+from scantidy.learn.divide import Plan
 from scantidy.learn.split import save_split
 from scantidy.read.nifti import make_nifti
 from scantidy.scan import scan
@@ -25,10 +26,10 @@ def rows(result, name="split.csv"):
     return list(csv.DictReader(open(result.folder / name, encoding=LISTED)))
 
 
-def split(folder, out, **options):
+def split(folder, out, keep="", patients="", **plan):
     library = scan(folder)
     out.mkdir(exist_ok=True)
-    return save_split(library, library.series, library.photos, out, **options)
+    return save_split(library, library.series, library.photos, out, Plan(**plan), keep=keep, patients=patients)
 
 
 @pytest.fixture

@@ -34,6 +34,7 @@ class Result:
     notes: list[str] = field(default_factory=list)  # what to know before using the result
     warnings: list[str] = field(default_factory=list)  # those of the notes that can spoil the work
     counts: dict[str, tuple[int, int]] = field(default_factory=dict)  # part -> groups, series
+    names: dict[str, str] = field(default_factory=dict)  # part -> what it holds: fold 1 -> Siemens
     stopped: bool = False
     link_table: Path | None = None
 

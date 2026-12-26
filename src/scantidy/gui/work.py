@@ -9,6 +9,9 @@ from collections.abc import Callable
 from PySide6.QtCore import QThread, Signal
 
 
+RUNNING: set[Work] = set()  # a thread must not be thrown away while it still works, also when its window is gone
+
+
 class Work(QThread):
     progress = Signal(int, int)
     done = Signal(object)
@@ -19,6 +22,11 @@ class Work(QThread):
         self.task, self.arguments, self.options = task, arguments, options
         self.stopping = False
         self.last = 0.0
+        self.finished.connect(lambda: RUNNING.discard(self))
+
+    def start(self, *arguments) -> None:
+        RUNNING.add(self)
+        super().start(*arguments)
 
     def report(self, done: int, total: int) -> None:
         now = time.monotonic()

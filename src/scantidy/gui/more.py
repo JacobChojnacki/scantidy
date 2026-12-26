@@ -57,10 +57,19 @@ class MoreFields(QDialog):
     removed = Signal(object)
 
     def __init__(
-        self, library: Library, choice: Choice, change: Field | None = None, start: Field | None = None, parent: QWidget | None = None
+        self,
+        library: Library,
+        choice: Choice,
+        change: Field | None = None,
+        start: Field | None = None,
+        parent: QWidget | None = None,
+        only: str = "",
+        done: str = "Show these scans",
     ) -> None:
+        """With `only`, a field is all that is asked for, and not its values."""
         super().__init__(parent)
-        self.setWindowTitle("Choose by any field")
+        self.only, self.done_text = only, done
+        self.setWindowTitle(only or "Choose by any field")
         self.resize(760, 560)
         self.library, self.choice, self.change = library, choice, change
         self.field: Field | None = None
@@ -235,7 +244,7 @@ class MoreFields(QDialog):
         self.left = label("", "quiet")
         self.back = button("Other field", action=self.go_back)
         self.remove = button("Remove", action=self.take_away)
-        self.show_them = button("Show these scans", "main", self.finish)
+        self.show_them = button(self.done_text, "main", self.finish)
         below = QHBoxLayout()
         below.addWidget(self.back)
         below.addWidget(self.remove)
@@ -249,6 +258,10 @@ class MoreFields(QDialog):
         return page
 
     def show_values(self, field: Field) -> None:
+        if self.only:
+            self.chosen.emit(field)
+            self.accept()
+            return
         self.field = field
         others = Choice(self.choice.wanted, [f for f in self.choice.fields if f is not self.change])
         self.rest = others.pick(self.library.series, self.library)

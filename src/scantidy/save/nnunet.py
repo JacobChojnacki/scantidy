@@ -12,7 +12,7 @@ import shutil
 
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -22,8 +22,9 @@ from scantidy.clean.codes import Coder
 from scantidy.clean.volumes import pack
 from scantidy.decisions import write_skipped
 from scantidy.fields import UNKNOWN
-from scantidy.learn.cases import fold
-from scantidy.learn.split import arrange, fact_to_spread
+from scantidy.learn.cases import in_turn
+from scantidy.learn.divide import CHANCE, EACH, Plan
+from scantidy.learn.split import arrange
 from scantidy.model import Library, Photo, Series, plural
 from scantidy.people import holdings
 from scantidy.read.build import Volume, build
@@ -84,8 +85,10 @@ def usual_images(jobs: list[Job]) -> list[tuple[str, int]]:
 
 def save_nnunet(
     library: Library, series: list[Series], photos: list[Photo], parent: str | os.PathLike, images: Sequence[str] = (),
-    even: Sequence[str] = (), seed: int = 0, progress: Progress = nothing, stop: Callable[[], bool] = never,
+    plan: Plan = Plan(folds=ROUNDS), progress: Progress = nothing, stop: Callable[[], bool] = never,
 ) -> Result:  # fmt: skip
+    plan = plan if plan.folds or plan.way == EACH else replace(plan, folds=ROUNDS)
+    plan.check()
     jobs = cases_of(library, series)
     if not jobs:
         raise ValueError("nnU-Net learns from segmentations, and here is none that lies on its scan.")
@@ -139,34 +142,46 @@ def save_nnunet(
         progress(len(complete) + count // 2, 2 * len(complete))
 
     labels = {"background": 0} | {known[t]: n for t, n in new.items()}
-    channels = {str(n): c for n, c in enumerate(used)}
-    dataset = {"channel_names": channels, "labels": labels, "numTraining": len(done), "file_ending": ".nii.gz", "name": name}
-    dataset["description"] = f"Written by scantidy {__version__}"
-    (work / "dataset.json").write_text(json.dumps(dataset, indent=4, ensure_ascii=False), encoding="utf-8")
-
-    spread = [fact_to_spread(title, library) for title in even]
     of_mask = {j.mask.first.path: j for j in done}
     part: dict[str, str] = {}
     about: dict[str, tuple[str, ...]] = {}
+    columns: list[str] = []
     chosen = [s for j in done for s in (j.mask, *(j.images[c] for c in used))]
+    rounds: list[dict[str, list[str]]] = []
     try:
-        cases, *_ = arrange(
-            library, list({id(s): s for s in chosen}.values()), [], {fold(n): 1.0 for n in range(1, ROUNDS + 1)}, seed, None, {}, spread,
-            lambda n, total: progress(len(complete) + len(complete) // 2 + n * len(complete) // (2 * max(1, total)), 2 * len(complete)), never,
+        made = arrange(
+            library, list({id(s): s for s in chosen}.values()), [], plan,
+            progress=lambda n, of: progress(len(complete) + len(complete) // 2 + n * len(complete) // (2 * max(1, of)), 2 * len(complete)),
         )  # fmt: skip
-        for case in cases:
+        columns = made.columns
+        for case in made.cases:
             if case.paths[0] in of_mask:
                 part[of_mask[case.paths[0]].case], about[of_mask[case.paths[0]].case] = case.part, case.about
+        training = {c: p for c, p in part.items() if p != "test"}
         rounds = [
-            {"train": sorted(c for c, p in part.items() if p != fold(n)), "val": sorted(c for c, p in part.items() if p == fold(n))}
-            for n in range(1, ROUNDS + 1)
+            {"train": sorted(c for c, p in training.items() if p != f), "val": sorted(c for c, p in training.items() if p == f)}
+            for f in sorted(set(training.values()), key=in_turn)
         ]
         (work / "splits_final.json").write_text(json.dumps(rounds, indent=4), encoding="utf-8")
-        result.changed.append(f"{ROUNDS} rounds in splits_final.json. No patient is in training and validation of the same round.")
+        result.changed.append(f"{len(rounds)} rounds in splits_final.json. No patient is in training and validation of the same round.")
+        result.changed += [*made.told.notes[bool(plan.folds) :], *made.told.warnings]
     except ValueError as error:
+        if plan.way != CHANCE or plan.hold:
+            shutil.rmtree(work)  # what was asked for cannot be done, so nothing else is done in its place
+            raise
         result.changed.append(f"No rounds were made. {error}")
-    header = ["case", "patient", "fold", *(f.title for f in spread)]
-    rows = ([j.case, j.patient, part.get(j.case, ""), *(about.get(j.case) or [UNKNOWN] * len(spread))] for j in done)
+    if tested := [c for c, p in part.items() if p == "test"]:
+        move_test(work, tested)
+        result.changed.append(
+            f"{plural(len(tested), 'case')} for the test in imagesTs and labelsTs. nnU-Net does not train on them. Predict them at the very end."
+        )
+    channels = {str(n): c for n, c in enumerate(used)}
+    dataset = {"channel_names": channels, "labels": labels, "numTraining": len(done) - len(tested), "file_ending": ".nii.gz", "name": name}
+    dataset["description"] = f"Written by scantidy {__version__}"
+    (work / "dataset.json").write_text(json.dumps(dataset, indent=4, ensure_ascii=False), encoding="utf-8")
+
+    header = ["case", "patient", "fold", *columns]
+    rows = ([j.case, j.patient, part.get(j.case, ""), *(about.get(j.case) or [UNKNOWN] * len(columns))] for j in done)
     write_csv(work / "cases.csv", header, rows)
 
     result.saved = len(done) * (len(used) + 1)
@@ -187,6 +202,15 @@ def save_nnunet(
     progress(2 * len(complete), 2 * len(complete))
     finish(work, result)
     return result
+
+
+def move_test(work: Path, cases: list[str]) -> None:
+    """nnU-Net trains on everything in imagesTr, so what must stay unseen has to leave it."""
+    for kind in ("images", "labels"):
+        (work / f"{kind}Ts").mkdir()
+        for case in cases:
+            for path in (work / f"{kind}Tr").glob(f"{case}_[0-9][0-9][0-9][0-9].nii.gz" if kind == "images" else f"{case}.nii.gz"):
+                path.rename(work / f"{kind}Ts" / path.name)
 
 
 def _write_case(task: tuple[Job, list[str], str]) -> tuple[list[tuple[int, str]], str, bool]:

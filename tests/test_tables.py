@@ -5,6 +5,7 @@ import csv
 import numpy as np
 import pytest
 
+from scantidy.learn.divide import Plan
 from scantidy.learn.split import save_split
 from scantidy.main import main
 from scantidy.read.nifti import make_nifti
@@ -88,7 +89,7 @@ def test_a_fact_is_spread_evenly(folder, tmp_path):
     long(folder)
     library = scan(folder)
     (tmp_path / "out").mkdir()
-    result = save_split(library, library.series, [], tmp_path / "out", even=["IDH"])
+    result = save_split(library, library.series, [], tmp_path / "out", Plan(even=("IDH",)))
     with open(result.folder / "patients.csv", encoding="utf-8-sig") as stream:
         rows = list(csv.DictReader(stream))
     share = {
@@ -102,7 +103,7 @@ def test_a_fact_is_spread_evenly(folder, tmp_path):
     assert "IDH are spread evenly" in (result.folder / "dataset card.md").read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("name, answer", [("Overall survival", "60 different values"), ("Nonsense", "There is: EGFR")])
+@pytest.mark.parametrize("name, answer", [("TP53", "40 different values"), ("Nonsense", "There is: EGFR (mutations), IDH")])
 def test_what_cannot_be_spread_is_explained(folder, tmp_path, capsys, name, answer):
     long(folder)
     (tmp_path / "out").mkdir()

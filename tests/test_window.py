@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication
 from scantidy.gui import theme
 from scantidy.gui.app import Window, recent_folders
 from scantidy.gui.save import NNUNET, PRIVATE, SORTED, SPLIT, TABLE, TRAINING, SaveDialog
+from scantidy.learn.divide import Plan
 
 
 def to_list(window):
@@ -115,6 +116,9 @@ def test_split_shows_the_parts(opened, make_scan, tmp_path):
     dialog = SaveDialog(opened.found.library, opened.found.scopes(), opened, offered=TRAINING)
     dialog.show()
     dialog.kinds.button(SPLIT).setChecked(True)
+    assert not dialog.go.isEnabled()  # until it is known what comes out
+    wait(lambda: dialog.go.isEnabled())
+    assert "1 test" in dialog.ways[SPLIT].result.text()
     dialog.save_to(str(tmp_path / "out"))
     wait(lambda: dialog.pages.currentIndex() == 2)
     said = [dialog.parts.itemAt(i).widget().toolTip() for i in range(dialog.parts.count())]
@@ -123,8 +127,12 @@ def test_split_shows_the_parts(opened, make_scan, tmp_path):
     rounds = SaveDialog(opened.found.library, opened.found.scopes(), opened, offered=TRAINING)
     rounds.show()
     rounds.kinds.button(SPLIT).setChecked(True)
-    assert rounds.rounds.currentData() == 0 and not rounds.spread.isVisible()  # once is the default, and there is no table
-    rounds.rounds.setCurrentIndex(1)
+    ways = rounds.ways[SPLIT]
+    assert ways.plan() == Plan() and ways.shares[0].isVisible() and not ways.folds.isVisible()  # once is the default
+    ways.often.setCurrentIndex(1)
+    assert ways.folds.isVisible() and not ways.shares[0].isVisible()
+    wait(lambda: ways.fits)
+    assert "5 rounds" in ways.result.text()
     rounds.save_to(str(tmp_path / "out"))
     wait(lambda: rounds.pages.currentIndex() == 2)
     assert rounds.parts.itemAt(4).widget().name == "Fold 5" and "5 rounds" in rounds.reasons.text()
@@ -349,7 +357,7 @@ def test_columns_of_a_table_get_buttons_and_can_be_spread(opened, make_scan):
     from scantidy.gui.more import MoreFields
 
     for i in range(6):
-        make_scan(f"more/{i}", series=f"7.{i}", StudyInstanceUID=f"7.{i}", PatientID=f"Q{i}")
+        make_scan(f"more/{i}", series=f"7.{i}", StudyInstanceUID=f"7.{i}", PatientID=f"Q{i}", PatientName=f"Q{i}")
     rows = "".join(f"Q{i},{'mutant' if i % 3 else 'wildtype'},{40 + i}\n" for i in range(6))
     (make_scan.folder / "who.csv").write_text("patient,IDH,age\n" + rows)
     opened.open_folder(str(make_scan.folder))
@@ -369,7 +377,31 @@ def test_columns_of_a_table_get_buttons_and_can_be_spread(opened, make_scan):
     dialog = SaveDialog(opened.found.library, opened.found.scopes(), opened, offered=TRAINING)
     dialog.show()
     dialog.kinds.button(SPLIT).setChecked(True)
-    assert dialog.how.isVisible() and [dialog.spread.itemText(i) for i in range(3)] == ["nothing else", "IDH", "age"]
+    dialog.scope.setCurrentIndex(0)  # everybody, not only what the list shows
+    ways = dialog.ways[SPLIT]
+    wait(lambda: bool(ways.traits))
+    assert {"IDH", "age"} <= {a.text() for a in ways.even.menu().actions()}
+    ways.even.menu().actions()[0].trigger()
+    assert ways.even.text() == "IDH" and ways.plan().even == ("IDH",)
+    ways.way.setCurrentIndex(2)  # those I choose
+    ways.by.setCurrentIndex(ways.by.findData("IDH"))
+    ways.set_by()
+    wait(lambda: "Choose who" in ways.result.text())
+    assert not dialog.go.isEnabled()
+    ways.choose()
+    asked = ways.findChildren(MoreFields)[-1]
+    assert asked.show_them.text() == "These are the test"
+    asked.list.item(1).setCheckState(Qt.CheckState.Checked)
+    asked.show_them.click()
+    wait(lambda: "patient" in ways.result.text())
+    assert ways.values.text() == "wildtype" and ways.plan().test == ("wildtype",) and ", 2 test" in ways.result.text()
+    ways.ask_field(ways.add_by)
+    asked = ways.findChildren(MoreFields)[-1]
+    wait(lambda: asked.pages.currentIndex() == 1)
+    asked.search.setText("rescale slope")
+    asked.pick_first()
+    wait(lambda: ways.by.currentData() == "Rescale Slope")
+    dialog.reject()
 
 
 def test_a_folder_that_says_nothing_explains_why(window, tmp_path):
@@ -530,7 +562,9 @@ def test_a_recipe_with_a_split_offers_the_same_split(people, tmp_path):
     split = {"shares": [50, 25, 25], "seed": 3, "even": ["IDH"]}
     dialog = SaveDialog(people.library, people.scopes(), people, offered=TRAINING, recipes=people.recipes(people.scopes()), split=split)
     dialog.show()
-    assert dialog.rounds.currentText() == "As in the recipe: 50 % / 25 % / 25 %" and dialog.spread.currentText() == "IDH"
+    ways = dialog.ways[SPLIT]
+    assert [b.value() for b in ways.shares] == [50, 25, 25] and ways.even.text() == "IDH"
+    wait(lambda: ways.fits)
     (tmp_path / "out").mkdir()
     dialog.save_to(str(tmp_path / "out"))
     wait(lambda: dialog.pages.currentIndex() != 1)
@@ -746,3 +780,28 @@ def test_the_place_is_shown_before_anything_is_saved(people, tmp_path):
     dialog.go.click()
     wait(lambda: dialog.pages.currentIndex() == 2)
     assert dialog.outcome.folder.parent == tmp_path / "out"
+
+
+def test_a_recipe_opens_with_its_way(people):
+    split = {"seed": 1, "even": [], "folds": 3, "way": "chosen", "by": "IDH", "test": ["yes"]}
+    dialog = SaveDialog(people.library, people.scopes(), people, offered=TRAINING, split=split)
+    dialog.show()
+    ways = dialog.ways[SPLIT]
+    wait(lambda: ways.fits)
+    assert ways.plan().as_recipe() == split and ways.values.text() == "yes" and "for a final test" in ways.result.text()
+    dialog.reject()
+    wrong = SaveDialog(people.library, people.scopes(), people, offered=TRAINING, split=split | {"by": "Nonsense"})
+    wrong.show()
+    assert "Nonsense" in wrong.error.text() and wrong.error.isVisible()
+    wrong.reject()
+
+
+def test_the_app_has_its_logo():
+    from pathlib import Path
+
+    from PySide6.QtGui import QIcon
+
+    import scantidy.gui
+
+    folder = Path(scantidy.gui.__path__[0])
+    assert all(QIcon(str(folder / name)).availableSizes() for name in ("logo.png", "logo-small.png"))

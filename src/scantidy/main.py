@@ -5,11 +5,15 @@ from __future__ import annotations
 import argparse
 import sys
 
-from typing import Any
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
 
 from scantidy import __version__
 from scantidy.model import Library, Photo, Series, matches, plural
 from scantidy.settings import SETTINGS, how_many, read_choice
+
+if TYPE_CHECKING:
+    from scantidy.learn.divide import Plan
 
 
 def parser() -> argparse.ArgumentParser:
@@ -82,14 +86,7 @@ def parser() -> argparse.ArgumentParser:
     split = add(
         "split", "Divide into training, validation and test without leaks, with a dataset card", "folder that will contain the result"
     )
-    split.add_argument("--shares", nargs=3, type=float, default=(70, 15, 15), metavar=("TRAIN", "VAL", "TEST"), help="default: 70 15 15")
-    split.add_argument("--seed", type=int, default=0, help="another number gives another split")
-    split.add_argument(
-        "--even", action="append", default=[], metavar="COLUMN", help="also spread this evenly; from a table in the folder, e.g. --even IDH"
-    )
-    split.add_argument(
-        "--folds", type=int, default=0, metavar="N", help="cross-validation: N equal parts instead of --shares, e.g. --folds 5"
-    )
+    split.add_argument("--shares", nargs=3, type=float, metavar=("TRAIN", "VAL", "TEST"), help="default: 70 15 15")
     split.add_argument("--photos", action="store_true", help="divide the photos instead of the scans")
     split.add_argument(
         "--patients", default="", metavar="TABLE.CSV", help="who is on which picture: a CSV with the columns file and patient"
@@ -103,8 +100,8 @@ def parser() -> argparse.ArgumentParser:
         metavar="KIND",
         help="images to use, e.g. --image flair --image t1ce (default: all usual ones)",
     )
-    nnunet.add_argument("--even", action="append", default=[], metavar="COLUMN", help="spread a column of a table evenly over the rounds")
-    nnunet.add_argument("--seed", type=int, default=0, help="another number gives other rounds")
+    for command in (split, nnunet):
+        add_ways(command)
     shortcuts = add("shortcuts", "Can the scanner or the hospital alone tell the answer, such as IDH status? A model would learn that")
     shortcuts.add_argument("--fact", action="append", default=[], metavar="COLUMN", help="what a model should learn, e.g. --fact IDH")
     skip = commands.add_parser("skip", help="Leave patients out of copies, splits and training folders from now on")
@@ -117,6 +114,57 @@ def parser() -> argparse.ArgumentParser:
     forget = commands.add_parser("forget", help="Delete what scantidy remembers about a folder")
     forget.add_argument("folder")
     return main
+
+
+def add_ways(command: argparse.ArgumentParser) -> None:
+    """The ways to divide. NAME is a column of a table, a setting of the scanner, “Folder” or any DICOM field."""
+    command.add_argument("--seed", type=int, default=0, help="another number gives another split")
+    command.add_argument(
+        "--even", action="append", default=[], metavar="NAME", help="also spread this evenly, e.g. --even IDH --even PatientAge"
+    )
+    command.add_argument("--folds", type=int, default=0, metavar="N", help="cross-validation: N equal parts, e.g. --folds 5")
+    command.add_argument(
+        "--hold", type=float, default=0, metavar="PERCENT", help="with --folds: keep so many patients apart as a final test"
+    )
+    way = command.add_mutually_exclusive_group()
+    way.add_argument(
+        "--groups", default="", metavar="NAME", help="never separate equal values, e.g. whole hospitals: --groups InstitutionName"
+    )
+    way.add_argument(
+        "--test",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help="these are the test, e.g. --test manufacturer=GE, --test SliceThickness=3..5",
+    )
+    way.add_argument("--last", default="", metavar="NAME", help="the newest or highest are the test, e.g. --last StudyDate")
+    way.add_argument("--each", default="", metavar="NAME", help="one round for each value, e.g. every scanner is the test once")
+
+
+def read_plan(options: argparse.Namespace, before: dict[str, Any]) -> Plan:
+    """What was typed counts more than the recipe."""
+    from scantidy.learn.divide import CHOSEN, EACH, GROUPS, LAST, Plan
+
+    plan = Plan.from_recipe(before)
+    shares = tuple(getattr(options, "shares", None) or ())
+    if options.folds:
+        plan = replace(plan, folds=options.folds)
+    elif shares:
+        plan = replace(plan, shares=shares, folds=0)
+    plan = replace(plan, seed=options.seed or plan.seed, even=tuple(options.even) or plan.even, hold=options.hold or plan.hold)
+    for way, name in ((GROUPS, options.groups), (LAST, options.last), (EACH, options.each)):
+        if name:
+            plan = replace(plan, way=way, by=name, test=())
+    if options.test:
+        asked = [[part.strip() for part in text.partition("=")[::2]] for text in options.test]
+        if not all(name and value for name, value in asked):
+            raise ValueError("Write --test for example as --test manufacturer=GE.")
+        if len({name.casefold() for name, _ in asked}) > 1:
+            raise ValueError("--test can be repeated for several values, but only of one field.")
+        plan = replace(plan, way=CHOSEN, by=asked[0][0], test=tuple(value for _, value in asked))
+    if plan.hold and not plan.folds:
+        raise ValueError("--hold needs --folds. Without rounds, the last of the --shares is the test.")
+    return plan
 
 
 def show_progress(done: int, total: int) -> None:
@@ -204,7 +252,7 @@ def command_line(options: argparse.Namespace) -> int:
     if options.command == "nnunet":
         from scantidy.save.nnunet import save_nnunet
 
-        result = save_nnunet(library, series, photos, options.to, options.image, options.even, options.seed, show_progress)
+        result = save_nnunet(library, series, photos, options.to, options.image, read_plan(options, {}), show_progress)
     elif options.command == "copy":
         result = save_sorted(library, series, photos, options.to, show_progress)
     else:
@@ -242,13 +290,14 @@ def decide(options: argparse.Namespace, library: Library) -> int:
 
 
 def list_shortcuts(options: argparse.Namespace, library: Library, series: list[Series]) -> int:
+    from scantidy.fields import find_fact
     from scantidy.learn.shortcuts import find_shortcuts
-    from scantidy.learn.split import fact_to_spread
     from scantidy.read.tables import main_facts
 
-    facts = [fact_to_spread(name, library) for name in options.fact] or main_facts(library)
-    if not facts:
-        raise ValueError("No table in the folder says what a model could learn about these patients.")
+    facts = [f for name in options.fact if (f := find_fact(name, library))] if options.fact else main_facts(library)
+    if not facts or len(facts) < len(options.fact):
+        there = ", ".join(f.title for f in library.facts if f.spreads)
+        raise ValueError(f"No table in the folder says this about the patients. There is: {there or 'nothing'}.")
     found = find_shortcuts(library, series, facts, show_progress)
     for one in found:
         print(f"note: {one.text()}")
@@ -294,30 +343,11 @@ def select(options: argparse.Namespace, library: Library) -> tuple[list[Series],
 def write_split(options: argparse.Namespace, library: Library, series: list[Series], photos: list[Photo], recipe: dict[str, Any]) -> int:
     from scantidy.learn.split import save_split
 
-    how = recipe["split"]  # of the recipe that was read; what is typed now counts more
-    if tuple(options.shares) == (70, 15, 15) and not options.folds:
-        options.shares, options.folds = how.get("shares", options.shares), how.get("folds", 0)
-    options.seed, options.even = options.seed or how.get("seed", 0), options.even or how.get("even", [])
-
-    if min(options.shares) < 0 or not options.shares[0]:
-        raise ValueError("Shares must be positive numbers.")
-    result = save_split(
-        library,
-        series,
-        photos,
-        options.to,
-        tuple(options.shares),
-        options.seed,
-        options.keep,
-        options.photos,
-        options.patients,
-        options.even,
-        options.folds,
-        recipe,
-        show_progress,
-    )
+    plan = read_plan(options, recipe["split"])
+    result = save_split(library, series, photos, options.to, plan, options.keep, options.photos, options.patients, recipe, show_progress)
     for part, (groups, count) in result.counts.items():
-        print(f"{part:11}{plural(groups, 'group'):>14}{count:>9,} series or pictures")
+        name = f", {result.names[part]}" if part in result.names else ""
+        print(f"{part:11}{plural(groups, 'group'):>14}{count:>9,} series or pictures{name}")
     for note in result.notes:
         print(f"note: {note}")
     print(f"Saved in {result.folder}")
