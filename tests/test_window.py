@@ -808,7 +808,7 @@ def test_a_recipe_opens_with_its_way(people):
     wrong.reject()
 
 
-def test_the_app_has_its_logo():
+def test_the_app_has_its_logo(window):
     from pathlib import Path
 
     from PySide6.QtGui import QIcon
