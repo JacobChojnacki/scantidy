@@ -9,6 +9,9 @@ The apps are not signed, so macOS and Windows warn when they are opened for the 
 - Mac: try to open it, then go to *System Settings*, *Privacy & Security*, and click *Open Anyway*
 - Windows: click *More info*, then *Run anyway*
 
+**New in 2.2.1**
+- A new icon
+
 **New in 2.2**
 - Scans and segmentations can be saved as NIfTI, NRRD (for 3D Slicer, with the names of the structures), MetaImage (for ITK) or NumPy
 - If you want, all with the same order of axes (RAS or LPS)

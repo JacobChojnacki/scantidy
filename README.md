@@ -1,4 +1,4 @@
-<img src="src/scantidy/gui/logo.png" width="150" align="right" alt="A stack of scans, in order">
+<img src="src/scantidy/gui/logo.png" width="150" align="right" alt="A folder with scans and a green tick">
 
 # scantidy
 
